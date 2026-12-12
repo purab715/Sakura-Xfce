@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Sakura Xfce — uninstaller. Restores the backup made by install.sh.
+set -Eeuo pipefail
+
+STATE_DIR="$HOME/.local/share/sakura-xfce"
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
+XFCONF_DIR="$CONFIG_DIR/xfce4/xfconf/xfce-perchannel-xml"
+
+[ "$(id -u)" -ne 0 ] || { echo "Run as your normal user, not root." >&2; exit 1; }
+BACKUP="$(cat "$STATE_DIR/last-backup" 2>/dev/null || true)"
+
+echo "🌸 Stopping widgets"
+pkill -x conky >/dev/null 2>&1 || true
+pkill -x plank >/dev/null 2>&1 || true
+
+echo "🌸 Removing Sakura files"
+rm -f  "$CONFIG_DIR/autostart/sakura-conky.desktop" "$CONFIG_DIR/autostart/plank.desktop"
+rm -rf "$CONFIG_DIR/conky/sakura"
+rm -rf "$HOME/.local/share/plank/themes/Sakura" "$HOME/.local/share/plank/themes/Sakura-Glass"
+rm -rf "$HOME/.local/share/backgrounds/sakura-xfce" "$HOME/.local/share/fonts/sakura-xfce"
+rm -f  "$CONFIG_DIR/xfce4/panel/whiskermenu-1.rc"
+dconf reset -f /net/launchpad/plank/docks/dock1/ >/dev/null 2>&1 || true
+rm -rf "$CONFIG_DIR/plank/dock1/launchers"
+
+if [ -n "$BACKUP" ] && [ -d "$BACKUP" ]; then
+  echo "🌸 Restoring backup from $BACKUP"
+  xfce4-panel --quit >/dev/null 2>&1 || true
+  pkill -x xfconfd >/dev/null 2>&1 || true
+  sleep 1
+  [ -d "$BACKUP/xfconf" ] && cp -a "$BACKUP/xfconf/." "$XFCONF_DIR/"
+  [ -d "$BACKUP/panel" ]  && cp -a "$BACKUP/panel/." "$CONFIG_DIR/xfce4/panel/"
+  [ -d "$BACKUP/plank" ]  && cp -a "$BACKUP/plank/." "$CONFIG_DIR/plank/"
+  [ -d "$BACKUP/conky" ]  && cp -a "$BACKUP/conky/." "$CONFIG_DIR/conky/"
+  [ -s "$BACKUP/plank.dconf" ] && dconf load /net/launchpad/plank/ < "$BACKUP/plank.dconf" || true
+  ( setsid xfce4-panel >/dev/null 2>&1 & )
+  xfdesktop --reload >/dev/null 2>&1 || true
+else
+  echo "⚠  No backup found; only Sakura files were removed. Reset the theme in Settings → Appearance."
+fi
+
+echo "🌸 Done. Installed packages (plank, conky, papirus, …) were left in place; remove with apt if you like."
+echo "   Colloid themes (if you want them gone):  rm -rf ~/.themes/Colloid-*"

@@ -1,0 +1,2 @@
+# LOCATION="Kathmandu"   # empty = auto-detect by IP
+# UNITS="m"              # m = Celsius, u = Fahrenheit

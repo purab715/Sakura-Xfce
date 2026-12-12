@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+# ──────────────────────────────────────────────────────────────────────────────
+#  Sakura Xfce — installer
+#  Turns a stock Xubuntu / Xfce session into the Sakura desktop:
+#    • sakura-sunrise wallpaper
+#    • Colloid (pink, light) GTK + window theme, Papirus icons
+#    • Plank dock: fully transparent, macOS-style zoom
+#    • Xfce panel: transparent, auto-hiding sidebar on the left
+#    • Conky: pixel clock / date / weather (top right) + system stats (bottom right)
+#
+#  Usage:  ./install.sh [--yes] [--skip-packages] [--skip-theme] [--help]
+# ──────────────────────────────────────────────────────────────────────────────
+set -Eeuo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STATE_DIR="$HOME/.local/share/sakura-xfce"
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
+XFCONF_DIR="$CONFIG_DIR/xfce4/xfconf/xfce-perchannel-xml"
+CONKY_DIR="$CONFIG_DIR/conky/sakura"
+PLANK_CFG="$CONFIG_DIR/plank/dock1"
+AUTOSTART="$CONFIG_DIR/autostart"
+WALL_DIR="$HOME/.local/share/backgrounds/sakura-xfce"
+FONT_DIR="$HOME/.local/share/fonts/sakura-xfce"
+PLANK_THEMES="$HOME/.local/share/plank/themes"
+
+ASSUME_YES=0; SKIP_PKGS=0; SKIP_THEME=0
+
+c_pink=$'\e[38;5;211m'; c_dim=$'\e[2m'; c_red=$'\e[31m'; c_off=$'\e[0m'
+log()  { printf '%s🌸 %s%s\n' "$c_pink" "$*" "$c_off"; }
+info() { printf '%s   %s%s\n' "$c_dim" "$*" "$c_off"; }
+warn() { printf '%s⚠  %s%s\n' "$c_red" "$*" "$c_off" >&2; }
+die()  { printf '%s✗  %s%s\n' "$c_red" "$*" "$c_off" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+usage() { sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,2\}//'; exit 0; }
+
+for arg in "$@"; do
+  case "$arg" in
+    -y|--yes)         ASSUME_YES=1 ;;
+    --skip-packages)  SKIP_PKGS=1 ;;
+    --skip-theme)     SKIP_THEME=1 ;;
+    -h|--help)        usage ;;
+    *) die "Unknown option: $arg (try --help)" ;;
+  esac
+done
+
+# ── 0. sanity checks ──────────────────────────────────────────────────────────
+[ "$(id -u)" -ne 0 ] || die "Run as your normal user, not root (sudo is requested only when needed)."
+[ -n "${DISPLAY:-}" ] || die "No graphical session found. Run this from a terminal inside your Xfce desktop."
+have apt-get || die "This installer targets Debian/Ubuntu based systems (apt)."
+case "${XDG_CURRENT_DESKTOP:-}" in
+  *XFCE*|*Xfce*) ;;
+  *) warn "XDG_CURRENT_DESKTOP is '${XDG_CURRENT_DESKTOP:-unset}', not XFCE. Continuing anyway." ;;
+esac
+
+if [ "$ASSUME_YES" -eq 0 ]; then
+  echo
+  echo "This will restyle your Xfce desktop (panel, dock, theme, wallpaper, conky)."
+  echo "Your current settings are backed up first, and ./uninstall.sh restores them."
+  read -r -p "Continue? [y/N] " ans
+  [[ "$ans" =~ ^[Yy]$ ]] || die "Aborted."
+fi
+
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+
+# ── 1. packages ───────────────────────────────────────────────────────────────
+if [ "$SKIP_PKGS" -eq 0 ]; then
+  log "Installing packages (sudo required)"
+  PKGS=(plank conky-all papirus-icon-theme
+        xfce4-whiskermenu-plugin xfce4-pulseaudio-plugin xfce4-power-manager-plugins xfce4-notifyd
+        git curl fontconfig dconf-cli x11-xserver-utils
+        sassc libglib2.0-dev-bin gtk2-engines-murrine gnome-themes-extra)
+  sudo apt-get update
+  sudo apt-get install -y "${PKGS[@]}"
+else
+  info "Skipping package installation (--skip-packages)"
+fi
+for bin in plank conky xfconf-query dconf curl; do
+  have "$bin" || die "Missing required command: $bin (re-run without --skip-packages)"
+done
+
+# ── 2. backup ─────────────────────────────────────────────────────────────────
+log "Backing up your current configuration"
+BACKUP="$STATE_DIR/backup/$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$BACKUP" "$STATE_DIR"
+[ -d "$XFCONF_DIR" ]            && cp -a "$XFCONF_DIR" "$BACKUP/xfconf"
+[ -d "$CONFIG_DIR/plank" ]      && cp -a "$CONFIG_DIR/plank" "$BACKUP/plank"
+[ -d "$CONFIG_DIR/conky" ]      && cp -a "$CONFIG_DIR/conky" "$BACKUP/conky"
+[ -d "$CONFIG_DIR/xfce4/panel" ] && cp -a "$CONFIG_DIR/xfce4/panel" "$BACKUP/panel"
+dconf dump /net/launchpad/plank/ > "$BACKUP/plank.dconf" 2>/dev/null || true
+echo "$BACKUP" > "$STATE_DIR/last-backup"
+info "Backup saved to $BACKUP"
+
+# ── 3. fonts + wallpaper ──────────────────────────────────────────────────────
+log "Installing pixel font and wallpaper"
+mkdir -p "$FONT_DIR" "$WALL_DIR"
+cp -f "$REPO_DIR"/fonts/*.ttf "$REPO_DIR"/fonts/OFL.txt "$FONT_DIR/"
+fc-cache -f "$FONT_DIR" >/dev/null 2>&1 || true
+WALLPAPER="$WALL_DIR/sakura-sunrise.jpg"
+cp -f "$REPO_DIR/wallpapers/sakura-sunrise.jpg" "$WALLPAPER"
+
+# ── 4. GTK / window theme + icons ─────────────────────────────────────────────
+GTK_THEME="Adwaita"; ICON_THEME="Papirus"
+if [ "$SKIP_THEME" -eq 0 ]; then
+  log "Installing Colloid GTK theme (pink / light)"
+  mkdir -p "$HOME/.themes"
+  if git clone --depth=1 https://github.com/vinceliuice/Colloid-gtk-theme "$TMP/colloid" >/dev/null 2>&1; then
+    ( cd "$TMP/colloid" \
+      && { ./install.sh -d "$HOME/.themes" -t pink -c light --tweaks rimless >/dev/null 2>&1 \
+           || ./install.sh -d "$HOME/.themes" -t pink -c light >/dev/null 2>&1; } ) \
+      || warn "Colloid install script failed"
+  else
+    warn "Could not download Colloid-gtk-theme (offline?)"
+  fi
+  found="$(find "$HOME/.themes" "$HOME/.local/share/themes" -maxdepth 1 -type d -name 'Colloid-Pink-Light*' 2>/dev/null \
+           | awk '{ print length, $0 }' | sort -n | head -n1 | cut -d' ' -f2-)"
+  if [ -n "$found" ]; then GTK_THEME="$(basename "$found")"; else warn "Falling back to Adwaita GTK theme"; fi
+
+  log "Setting up Papirus icons (pink folders)"
+  if [ -d /usr/share/icons/Papirus-Light ]; then ICON_THEME="Papirus-Light"; fi
+  if git clone --depth=1 https://github.com/PapirusDevelopmentTeam/papirus-folders "$TMP/pf" >/dev/null 2>&1; then
+    sudo "$TMP/pf/papirus-folders" -C pink --theme "$ICON_THEME" >/dev/null 2>&1 \
+      || info "papirus-folders could not recolor folders (not fatal)"
+  fi
+else
+  info "Skipping GTK/icon theme (--skip-theme)"
+  ICON_THEME="$(xfconf-query -c xsettings -p /Net/IconThemeName 2>/dev/null || echo Papirus)"
+  GTK_THEME="$(xfconf-query -c xsettings -p /Net/ThemeName 2>/dev/null || echo Adwaita)"
+fi
+info "GTK theme: $GTK_THEME   Icons: $ICON_THEME"
+
+# ── 5. conky ──────────────────────────────────────────────────────────────────
+log "Installing conky widgets"
+mkdir -p "$CONKY_DIR" "$AUTOSTART"
+cp -f "$REPO_DIR"/config/conky/{clock.conf,stats.conf,scale.lua,weather.sh,progress.sh} "$CONKY_DIR/"
+chmod +x "$CONKY_DIR"/weather.sh "$CONKY_DIR"/progress.sh
+[ -f "$CONKY_DIR/weather.conf" ] || cp "$REPO_DIR/config/conky/weather.conf.example" "$CONKY_DIR/weather.conf"
+
+cat > "$AUTOSTART/sakura-conky.desktop" <<DESK
+[Desktop Entry]
+Type=Application
+Name=Sakura Conky
+Comment=Pixel clock and stats widgets
+Exec=sh -c "sleep 5; conky -c $CONKY_DIR/clock.conf & conky -c $CONKY_DIR/stats.conf"
+X-GNOME-Autostart-enabled=true
+DESK
+
+# ── 6. plank dock ─────────────────────────────────────────────────────────────
+log "Configuring Plank dock"
+mkdir -p "$PLANK_THEMES" "$PLANK_CFG/launchers"
+cp -rf "$REPO_DIR"/config/plank/Sakura "$REPO_DIR"/config/plank/Sakura-Glass "$PLANK_THEMES/"
+
+find_desktop() {   # find_desktop file1.desktop file2.desktop ... -> prints first existing path
+  local n d
+  for n in "$@"; do
+    for d in /usr/share/applications /var/lib/snapd/desktop/applications \
+             /var/lib/flatpak/exports/share/applications "$HOME/.local/share/applications"; do
+      [ -f "$d/$n" ] && { printf '%s' "$d/$n"; return 0; }
+    done
+  done
+  return 1
+}
+
+rm -f "$PLANK_CFG"/launchers/*.dockitem
+items=(); i=0
+add_launcher() {   # add_launcher <label> <desktop files...>
+  local label="$1"; shift
+  local path; path="$(find_desktop "$@")" || return 0
+  i=$((i + 1)); local name; name="$(printf '%02d-%s.dockitem' "$i" "$label")"
+  printf '[PlankDockItemPreferences]\nLauncher=file://%s\n' "$path" > "$PLANK_CFG/launchers/$name"
+  items+=("'$name'")
+}
+add_launcher files     thunar.desktop
+add_launcher firefox   firefox.desktop firefox_firefox.desktop org.mozilla.firefox.desktop
+add_launcher terminal  xfce4-terminal.desktop
+add_launcher editor    org.xfce.mousepad.desktop mousepad.desktop
+add_launcher software  org.gnome.Software.desktop snap-store_snap-store.desktop
+add_launcher settings  xfce-settings-manager.desktop
+
+{ cat "$REPO_DIR/config/plank/dock.dconf"
+  printf "dock-items=[%s]\n" "$(IFS=,; echo "${items[*]}")"; } | dconf load /net/launchpad/plank/docks/dock1/
+
+cat > "$AUTOSTART/plank.desktop" <<DESK
+[Desktop Entry]
+Type=Application
+Name=Plank
+Comment=Sakura dock
+Exec=plank
+X-GNOME-Autostart-enabled=true
+DESK
+
+# ── 7. xfce panel (transparent, left, auto-hide) ──────────────────────────────
+log "Applying Xfce panel layout"
+xfce4-panel --quit >/dev/null 2>&1 || true
+pkill -x xfconfd >/dev/null 2>&1 || true
+sleep 1
+mkdir -p "$XFCONF_DIR" "$CONFIG_DIR/xfce4/panel"
+install -m 644 "$REPO_DIR/config/xfce4/xfce4-panel.xml" "$XFCONF_DIR/xfce4-panel.xml"
+install -m 644 "$REPO_DIR/config/xfce4/whiskermenu-1.rc" "$CONFIG_DIR/xfce4/panel/whiskermenu-1.rc"
+
+# ── 8. xfconf settings (theme, wallpaper, compositor) ─────────────────────────
+log "Applying theme, wallpaper and compositor settings"
+xq() {  # xq <channel> <property> <type> <value>
+  xfconf-query -c "$1" -p "$2" --create -t "$3" -s "$4" 2>/dev/null \
+    || xfconf-query -c "$1" -p "$2" -s "$4" 2>/dev/null || warn "Could not set $1 $2"
+}
+xq xsettings /Net/ThemeName     string "$GTK_THEME"
+xq xsettings /Net/IconThemeName string "$ICON_THEME"
+xq xfwm4 /general/theme             string "$GTK_THEME"
+xq xfwm4 /general/use_compositing   bool   true
+xq xfwm4 /general/title_alignment   string center
+xq xfwm4 /general/shadow_opacity    int    55
+xq xfwm4 /general/show_dock_shadow  bool   false
+
+# wallpaper: every monitor/workspace entry xfdesktop knows about
+mapfile -t wall_props < <(xfconf-query -c xfce4-desktop -l 2>/dev/null | grep -E '/last-image$' || true)
+[ "${#wall_props[@]}" -gt 0 ] || wall_props=(/backdrop/screen0/monitor0/workspace0/last-image)
+for p in "${wall_props[@]}"; do
+  xq xfce4-desktop "$p" string "$WALLPAPER"
+  xq xfce4-desktop "${p%last-image}image-style" int 5      # 5 = zoomed
+done
+xq xfce4-desktop /desktop-icons/style int 0                # hide desktop icons
+xfdesktop --reload >/dev/null 2>&1 || true
+
+# ── 9. (re)start everything ───────────────────────────────────────────────────
+log "Starting panel, dock and widgets"
+( setsid xfce4-panel >/dev/null 2>&1 & )
+pkill -x plank >/dev/null 2>&1 || true
+pkill -x conky >/dev/null 2>&1 || true
+sleep 1
+( setsid plank >/dev/null 2>&1 & )
+( setsid conky -c "$CONKY_DIR/clock.conf" >/dev/null 2>&1 & )
+( setsid conky -c "$CONKY_DIR/stats.conf" >/dev/null 2>&1 & )
+
+echo
+log "Done! Sakura Xfce is installed."
+info "Move your mouse to the far-left edge to reveal the sidebar."
+info "If anything looks off, log out and back in once. Undo everything with ./uninstall.sh"

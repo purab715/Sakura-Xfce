@@ -1,0 +1,15 @@
+[/]
+theme='Sakura'
+position='bottom'
+alignment='center'
+items-alignment='center'
+hide-mode='none'
+icon-size=54
+zoom-enabled=true
+zoom-percent=175
+tooltips-enabled=true
+show-dock-item=false
+auto-pinning=true
+lock-items=false
+current-workspace-only=false
+pressure-reveal=false
