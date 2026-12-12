@@ -31,6 +31,8 @@ ASSUME_YES=0; SKIP_PKGS=0; SKIP_THEME=0; FIX_APT=0
 APT_SOURCES_DIR="${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
 
 c_pink=$'\e[38;5;211m'; c_dim=$'\e[2m'; c_red=$'\e[31m'; c_off=$'\e[0m'
+trap 'printf "\n\033[31m✗  Installer stopped at line %s while running: %s\033[0m\n   Nothing is half-applied that ./uninstall.sh cannot undo. Send this message when asking for help.\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
+
 log()  { printf '%s🌸 %s%s\n' "$c_pink" "$*" "$c_off"; }
 info() { printf '%s   %s%s\n' "$c_dim" "$*" "$c_off"; }
 warn() { printf '%s⚠  %s%s\n' "$c_red" "$*" "$c_off" >&2; }
@@ -167,8 +169,12 @@ if [ "$SKIP_THEME" -eq 0 ]; then
   else
     warn "Could not download Colloid-gtk-theme (offline?)"
   fi
-  found="$(find "$HOME/.themes" "$HOME/.local/share/themes" -maxdepth 1 -type d -name 'Colloid-Pink-Light*' 2>/dev/null \
-           | awk '{ print length, $0 }' | sort -n | head -n1 | cut -d' ' -f2-)"
+  found=""
+  for d in "$HOME/.themes" "$HOME/.local/share/themes"; do
+    [ -d "$d" ] || continue
+    cand="$(find "$d" -maxdepth 1 -type d -name 'Colloid-Pink-Light*' 2>/dev/null | head -n1 || true)"
+    [ -n "$cand" ] && { found="$cand"; break; }
+  done
   if [ -n "$found" ]; then GTK_THEME="$(basename "$found")"; else warn "Falling back to Adwaita GTK theme"; fi
 
   log "Setting up Papirus icons (pink folders)"
