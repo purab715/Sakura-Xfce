@@ -8,7 +8,11 @@
 #    • Xfce panel: transparent, auto-hiding sidebar on the left
 #    • Conky: pixel clock / date / weather (top right) + system stats (bottom right)
 #
-#  Usage:  ./install.sh [--yes] [--skip-packages] [--skip-theme] [--help]
+#  Usage:  bash install.sh [--yes] [--fix-apt] [--skip-packages] [--skip-theme] [--help]
+#    --yes            don't ask for confirmation
+#    --fix-apt        auto-disable broken/unsigned apt repos that block `apt-get update`
+#    --skip-packages  don't run apt at all
+#    --skip-theme     keep your current GTK/icon theme
 # ──────────────────────────────────────────────────────────────────────────────
 set -Eeuo pipefail
 
@@ -23,7 +27,8 @@ WALL_DIR="$HOME/.local/share/backgrounds/sakura-xfce"
 FONT_DIR="$HOME/.local/share/fonts/sakura-xfce"
 PLANK_THEMES="$HOME/.local/share/plank/themes"
 
-ASSUME_YES=0; SKIP_PKGS=0; SKIP_THEME=0
+ASSUME_YES=0; SKIP_PKGS=0; SKIP_THEME=0; FIX_APT=0
+APT_SOURCES_DIR="${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
 
 c_pink=$'\e[38;5;211m'; c_dim=$'\e[2m'; c_red=$'\e[31m'; c_off=$'\e[0m'
 log()  { printf '%s🌸 %s%s\n' "$c_pink" "$*" "$c_off"; }
@@ -32,17 +37,66 @@ warn() { printf '%s⚠  %s%s\n' "$c_red" "$*" "$c_off" >&2; }
 die()  { printf '%s✗  %s%s\n' "$c_red" "$*" "$c_off" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-usage() { sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,2\}//'; exit 0; }
+usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,2\}//'; exit 0; }
 
 for arg in "$@"; do
   case "$arg" in
     -y|--yes)         ASSUME_YES=1 ;;
+    --fix-apt)        FIX_APT=1 ;;
     --skip-packages)  SKIP_PKGS=1 ;;
     --skip-theme)     SKIP_THEME=1 ;;
     -h|--help)        usage ;;
     *) die "Unknown option: $arg (try --help)" ;;
   esac
 done
+
+# Some systems carry abandoned third-party repos (e.g. old PPAs) that are unsigned or have no
+# Release file for the current Ubuntu version. apt then says "...can't be done securely, and is
+# therefore disabled by default" and `apt-get update` exits non-zero. This finds the source files
+# responsible and (with consent, or --fix-apt) renames them to *.sakura-disabled.
+apt_update_with_repair() {
+  local log; log="$(mktemp)"
+  if sudo apt-get update 2>&1 | tee "$log"; then rm -f "$log"; return 0; fi
+
+  local -a urls=() files=()
+  mapfile -t urls < <(grep -E "does not have a Release file|is not signed|no longer has a Release file|GPG error" "$log" \
+                        | grep -oE 'https?://[^ ]+' | sed -E 's#^https?://##; s#/$##' | sort -u)
+  rm -f "$log"
+
+  local u f
+  for u in "${urls[@]}"; do
+    case "$u" in *archive.ubuntu.com*|*security.ubuntu.com*|*ports.ubuntu.com*) continue ;; esac  # never touch official mirrors
+    while IFS= read -r f; do
+      case "$f" in *.list|*.sources) files+=("$f") ;; esac
+    done < <(grep -rlF -- "$u" "$APT_SOURCES_DIR" 2>/dev/null || true)
+  done
+  mapfile -t files < <(printf '%s\n' "${files[@]}" | sort -u | sed '/^$/d')
+
+  if [ "${#files[@]}" -eq 0 ]; then
+    warn "apt-get update reported errors, but I couldn't identify a broken repo file. Continuing with existing package lists."
+    return 0
+  fi
+
+  warn "These apt sources are broken (unsigned / no Release file) and block 'apt-get update':"
+  printf '     %s\n' "${files[@]}" >&2
+  local do_fix=0
+  if [ "$FIX_APT" -eq 1 ]; then do_fix=1
+  elif [ "$ASSUME_YES" -eq 0 ]; then
+    read -r -p "   Disable them now? (renamed to *.sakura-disabled, easy to undo) [y/N] " ans
+    [[ "$ans" =~ ^[Yy]$ ]] && do_fix=1
+  fi
+
+  if [ "$do_fix" -eq 1 ]; then
+    mkdir -p "$STATE_DIR"
+    for f in "${files[@]}"; do
+      sudo mv -- "$f" "$f.sakura-disabled" && echo "$f" >> "$STATE_DIR/disabled-apt-sources"
+      info "disabled $f   (undo: sudo mv '$f.sakura-disabled' '$f')"
+    done
+    sudo apt-get update || warn "apt-get update still reports errors; continuing."
+  else
+    warn "Leaving them alone. Re-run with --fix-apt to disable them automatically. Continuing anyway."
+  fi
+}
 
 # ── 0. sanity checks ──────────────────────────────────────────────────────────
 [ "$(id -u)" -ne 0 ] || die "Run as your normal user, not root (sudo is requested only when needed)."
@@ -70,10 +124,7 @@ if [ "$SKIP_PKGS" -eq 0 ]; then
         xfce4-whiskermenu-plugin xfce4-pulseaudio-plugin xfce4-power-manager-plugins xfce4-notifyd
         git curl fontconfig dconf-cli x11-xserver-utils
         sassc libglib2.0-dev-bin gtk2-engines-murrine gnome-themes-extra)
-  # A broken third-party repo on the system makes `apt-get update` exit non-zero
-  # ("...can't be done securely, and is therefore disabled by default").
-  # That is not our problem, so carry on with the package lists we already have.
-  sudo apt-get update || warn "apt-get update reported errors (usually an unrelated broken/unsigned repo). Continuing."
+  apt_update_with_repair
   sudo apt-get install -y "${PKGS[@]}" \
     || die "Package install failed. Fix the apt error above (see README → Troubleshooting) or install the packages manually and re-run with --skip-packages."
 else

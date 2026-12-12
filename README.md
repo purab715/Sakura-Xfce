@@ -1,10 +1,7 @@
-
 <div align="center">
 
 # 🌸 Sakura Xfce
 
-
-**Felt a hassle to actually go on and customize each and every thing on xubuntu we got you!.**
 **A clean, calm Xubuntu desktop: watercolor sakura wallpaper, a transparent zooming dock, an auto-hiding sidebar and a pixel-art conky clock.**
 
 `Xfce 4.16+` · `Xubuntu 22.04 / 24.04` · `Plank` · `Conky` · `Colloid` · `Papirus`
@@ -37,7 +34,9 @@ cd sakura-xfce
 
 That's it. The installer asks once for confirmation, installs the packages it needs (sudo), backs up your current settings, applies everything and restarts the panel, dock and widgets. If something looks off, log out and back in once.
 
-Options: `--yes` (no prompt), `--skip-packages`, `--skip-theme`, `--help`.
+Options: `--yes` (no prompt), `--fix-apt` (auto-disable broken apt repos), `--skip-packages`, `--skip-theme`, `--help`.
+
+> Got *"permission denied"*? Run it as `bash install.sh`, or `chmod +x install.sh uninstall.sh` first (extracting from some zips / drives drops the executable bit).
 
 **Requirements:** Xubuntu (or any Debian/Ubuntu-based Xfce session) with the compositor available. Run it from a terminal *inside* the Xfce session, not over SSH or a TTY.
 
@@ -83,7 +82,7 @@ Zoom strength and icon size: `zoom-percent` and `icon-size` in the same dconf pa
 
 ## Troubleshooting
 
-- **`apt` says a repository "is not signed" / "can't be done securely, and is therefore disabled by default":** that is a broken third-party repo already on your system, not this project. The installer now continues past it. To clean it up, find the repo named in the `E:` line and either remove it (`sudo rm /etc/apt/sources.list.d/<name>.list`, or `sudo add-apt-repository --remove ppa:<name>/<ppa>`) or re-add its signing key from the vendor's instructions. Then `sudo apt-get update` should run clean.
+- **`apt` says a repository "does not have a Release file" / "is not signed" / "can't be done securely, and is therefore disabled by default"** (typical for abandoned PPAs such as `teejee2008`): the installer detects the offending source files and asks to disable them (renamed to `*.sakura-disabled`). Use `bash install.sh --fix-apt` to do it without asking. Undo with `sudo mv /etc/apt/sources.list.d/<file>.sakura-disabled /etc/apt/sources.list.d/<file>`. If it couldn't identify the repo, run `sudo apt-get update 2>&1 | grep -E "^(E|W):"` to see it and remove it manually; the installer continues either way.
 - **Conky shows a solid box or nothing:** make sure the compositor is on (*Settings → Window Manager Tweaks → Compositor*). If it still misbehaves, change `own_window_type = 'desktop'` to `'normal'` in both `.conf` files.
 - **Dock icons have no zoom:** zoom needs the compositor too.
 - **Weather shows `--°C`:** no internet, or wttr.in is rate limiting you; the last good value is cached.
