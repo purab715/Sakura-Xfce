@@ -70,8 +70,12 @@ if [ "$SKIP_PKGS" -eq 0 ]; then
         xfce4-whiskermenu-plugin xfce4-pulseaudio-plugin xfce4-power-manager-plugins xfce4-notifyd
         git curl fontconfig dconf-cli x11-xserver-utils
         sassc libglib2.0-dev-bin gtk2-engines-murrine gnome-themes-extra)
-  sudo apt-get update
-  sudo apt-get install -y "${PKGS[@]}"
+  # A broken third-party repo on the system makes `apt-get update` exit non-zero
+  # ("...can't be done securely, and is therefore disabled by default").
+  # That is not our problem, so carry on with the package lists we already have.
+  sudo apt-get update || warn "apt-get update reported errors (usually an unrelated broken/unsigned repo). Continuing."
+  sudo apt-get install -y "${PKGS[@]}" \
+    || die "Package install failed. Fix the apt error above (see README → Troubleshooting) or install the packages manually and re-run with --skip-packages."
 else
   info "Skipping package installation (--skip-packages)"
 fi

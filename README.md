@@ -1,7 +1,10 @@
+
 <div align="center">
 
 # 🌸 Sakura Xfce
 
+
+**Felt a hassle to actually go on and customize each and every thing on xubuntu we got you!.**
 **A clean, calm Xubuntu desktop: watercolor sakura wallpaper, a transparent zooming dock, an auto-hiding sidebar and a pixel-art conky clock.**
 
 `Xfce 4.16+` · `Xubuntu 22.04 / 24.04` · `Plank` · `Conky` · `Colloid` · `Papirus`
@@ -80,6 +83,7 @@ Zoom strength and icon size: `zoom-percent` and `icon-size` in the same dconf pa
 
 ## Troubleshooting
 
+- **`apt` says a repository "is not signed" / "can't be done securely, and is therefore disabled by default":** that is a broken third-party repo already on your system, not this project. The installer now continues past it. To clean it up, find the repo named in the `E:` line and either remove it (`sudo rm /etc/apt/sources.list.d/<name>.list`, or `sudo add-apt-repository --remove ppa:<name>/<ppa>`) or re-add its signing key from the vendor's instructions. Then `sudo apt-get update` should run clean.
 - **Conky shows a solid box or nothing:** make sure the compositor is on (*Settings → Window Manager Tweaks → Compositor*). If it still misbehaves, change `own_window_type = 'desktop'` to `'normal'` in both `.conf` files.
 - **Dock icons have no zoom:** zoom needs the compositor too.
 - **Weather shows `--°C`:** no internet, or wttr.in is rate limiting you; the last good value is cached.
@@ -103,7 +107,7 @@ wallpapers/                    sakura-sunrise.jpg
 - [Silkscreen](https://github.com/googlefonts/silkscreen): SIL OFL 1.1 (`fonts/OFL.txt`).
 - [Colloid GTK theme](https://github.com/vinceliuice/Colloid-gtk-theme) by vinceliuice and [Papirus icons](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme): GPL-3.0. They are downloaded at install time, not redistributed here.
 - Plank, Conky, Xfce: their respective upstream licenses.
-- **Wallpaper:** `wallpapers/sakura-sunrise.jpg`.
+- **Wallpaper:** `wallpapers/sakura-sunrise.jpg`. Add the author/source/license here before publishing, or replace it with an image you have rights to.
 - Inspired by the Conky pixel-clock desktop style that's popular in the Linux rice community.
 
 ## Contributing
