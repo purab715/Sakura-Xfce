@@ -31,7 +31,7 @@
 ## Install
 
 ```bash
-git clone https://github.com/<your-username>/sakura-xfce.git
+git clone https://github.com/purab715/sakura-xfce.git
 cd sakura-xfce
 ./install.sh
 ```
