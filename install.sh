@@ -12,7 +12,8 @@
 #    --yes            don't ask for confirmation
 #    --fix-apt        auto-disable broken/unsigned apt repos that block `apt-get update`
 #    --skip-packages  don't run apt at all
-#    --skip-theme     keep your current GTK/icon theme
+#    --skip-theme     keep your current GTK/icon/window theme
+#    --no-prompt      don't touch your bash prompt (~/.bashrc)
 # ──────────────────────────────────────────────────────────────────────────────
 set -Eeuo pipefail
 
@@ -27,7 +28,7 @@ WALL_DIR="$HOME/.local/share/backgrounds/sakura-xfce"
 FONT_DIR="$HOME/.local/share/fonts/sakura-xfce"
 PLANK_THEMES="$HOME/.local/share/plank/themes"
 
-ASSUME_YES=0; SKIP_PKGS=0; SKIP_THEME=0; FIX_APT=0
+ASSUME_YES=0; SKIP_PKGS=0; SKIP_THEME=0; FIX_APT=0; NO_PROMPT=0
 APT_SOURCES_DIR="${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
 
 c_pink=$'\e[38;5;211m'; c_dim=$'\e[2m'; c_red=$'\e[31m'; c_off=$'\e[0m'
@@ -39,7 +40,18 @@ warn() { printf '%s⚠  %s%s\n' "$c_red" "$*" "$c_off" >&2; }
 die()  { printf '%s✗  %s%s\n' "$c_red" "$*" "$c_off" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,2\}//'; exit 0; }
+# Idempotently (re)write a marked block at the end of a file:  write_block FILE BEGIN END < body
+write_block() {
+  local f="$1" b="$2" e="$3" body tmp
+  body="$(cat)"
+  mkdir -p "$(dirname "$f")"; touch "$f"
+  tmp="$(mktemp)"
+  awk -v b="$b" -v e="$e" '$0==b{skip=1} !skip{print} $0==e{skip=0}' "$f" > "$tmp" && cat "$tmp" > "$f"
+  rm -f "$tmp"
+  { printf '\n%s\n' "$b"; printf '%s\n' "$body"; printf '%s\n' "$e"; } >> "$f"
+}
+
+usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,2\}//'; exit 0; }
 
 for arg in "$@"; do
   case "$arg" in
@@ -47,6 +59,7 @@ for arg in "$@"; do
     --fix-apt)        FIX_APT=1 ;;
     --skip-packages)  SKIP_PKGS=1 ;;
     --skip-theme)     SKIP_THEME=1 ;;
+    --no-prompt)      NO_PROMPT=1 ;;
     -h|--help)        usage ;;
     *) die "Unknown option: $arg (try --help)" ;;
   esac
@@ -129,6 +142,8 @@ if [ "$SKIP_PKGS" -eq 0 ]; then
   apt_update_with_repair
   sudo apt-get install -y "${PKGS[@]}" \
     || die "Package install failed. Fix the apt error above (see README → Troubleshooting) or install the packages manually and re-run with --skip-packages."
+  sudo apt-get install -y fonts-jetbrains-mono >/dev/null 2>&1 \
+    || info "fonts-jetbrains-mono not available; the terminal will use the system monospace font"
 else
   info "Skipping package installation (--skip-packages)"
 fi
@@ -144,6 +159,9 @@ mkdir -p "$BACKUP" "$STATE_DIR"
 [ -d "$CONFIG_DIR/plank" ]      && cp -a "$CONFIG_DIR/plank" "$BACKUP/plank"
 [ -d "$CONFIG_DIR/conky" ]      && cp -a "$CONFIG_DIR/conky" "$BACKUP/conky"
 [ -d "$CONFIG_DIR/xfce4/panel" ] && cp -a "$CONFIG_DIR/xfce4/panel" "$BACKUP/panel"
+[ -d "$CONFIG_DIR/xfce4/terminal" ] && cp -a "$CONFIG_DIR/xfce4/terminal" "$BACKUP/terminal"
+[ -f "$CONFIG_DIR/gtk-3.0/gtk.css" ] && cp -a "$CONFIG_DIR/gtk-3.0/gtk.css" "$BACKUP/gtk.css"
+[ -f "$HOME/.bashrc" ] && cp -a "$HOME/.bashrc" "$BACKUP/bashrc"
 dconf dump /net/launchpad/plank/ > "$BACKUP/plank.dconf" 2>/dev/null || true
 echo "$BACKUP" > "$STATE_DIR/last-backup"
 info "Backup saved to $BACKUP"
@@ -157,10 +175,11 @@ WALLPAPER="$WALL_DIR/sakura-sunrise.jpg"
 cp -f "$REPO_DIR/wallpapers/sakura-sunrise.jpg" "$WALLPAPER"
 
 # ── 4. GTK / window theme + icons ─────────────────────────────────────────────
-GTK_THEME="Adwaita"; ICON_THEME="Papirus"
+GTK_THEME="Adwaita"; ICON_THEME="Papirus"; WM_THEME=""
 if [ "$SKIP_THEME" -eq 0 ]; then
-  log "Installing Colloid GTK theme (pink / light)"
   mkdir -p "$HOME/.themes"
+
+  log "Installing Colloid GTK theme (pink / light)"
   if git clone --depth=1 https://github.com/vinceliuice/Colloid-gtk-theme "$TMP/colloid" >/dev/null 2>&1; then
     ( cd "$TMP/colloid" \
       && { ./install.sh -d "$HOME/.themes" -t pink -c light --tweaks rimless >/dev/null 2>&1 \
@@ -169,13 +188,24 @@ if [ "$SKIP_THEME" -eq 0 ]; then
   else
     warn "Could not download Colloid-gtk-theme (offline?)"
   fi
-  found=""
-  for d in "$HOME/.themes" "$HOME/.local/share/themes"; do
-    [ -d "$d" ] || continue
-    cand="$(find "$d" -maxdepth 1 -type d -name 'Colloid-Pink-Light*' 2>/dev/null | head -n1 || true)"
-    [ -n "$cand" ] && { found="$cand"; break; }
-  done
-  if [ -n "$found" ]; then GTK_THEME="$(basename "$found")"; else warn "Falling back to Adwaita GTK theme"; fi
+  if [ -d "$HOME/.themes/Colloid-Pink-Light/gtk-3.0" ]; then
+    GTK_THEME="Colloid-Pink-Light"
+  else
+    warn "Falling back to Adwaita GTK theme"
+  fi
+
+  log "Installing WhiteSur window buttons (clean macOS-style traffic lights)"
+  if git clone --depth=1 https://github.com/vinceliuice/WhiteSur-gtk-theme "$TMP/whitesur" >/dev/null 2>&1; then
+    ( cd "$TMP/whitesur" && ./install.sh -d "$HOME/.themes" -t pink -c light -o normal >/dev/null 2>&1 ) \
+      || warn "WhiteSur install script failed (window buttons will use the Colloid style)"
+  else
+    warn "Could not download WhiteSur-gtk-theme (offline?)"
+  fi
+  if [ -d "$HOME/.themes/WhiteSur-Light-pink/xfwm4" ]; then
+    WM_THEME="WhiteSur-Light-pink"
+  elif [ -d "$HOME/.themes/$GTK_THEME/xfwm4" ]; then
+    WM_THEME="$GTK_THEME"
+  fi
 
   log "Setting up Papirus icons (pink folders)"
   if [ -d /usr/share/icons/Papirus-Light ]; then ICON_THEME="Papirus-Light"; fi
@@ -184,16 +214,16 @@ if [ "$SKIP_THEME" -eq 0 ]; then
       || info "papirus-folders could not recolor folders (not fatal)"
   fi
 else
-  info "Skipping GTK/icon theme (--skip-theme)"
+  info "Skipping GTK/icon/window theme (--skip-theme)"
   ICON_THEME="$(xfconf-query -c xsettings -p /Net/IconThemeName 2>/dev/null || echo Papirus)"
   GTK_THEME="$(xfconf-query -c xsettings -p /Net/ThemeName 2>/dev/null || echo Adwaita)"
 fi
-info "GTK theme: $GTK_THEME   Icons: $ICON_THEME"
+info "GTK theme: $GTK_THEME   Window buttons: ${WM_THEME:-unchanged}   Icons: $ICON_THEME"
 
 # ── 5. conky ──────────────────────────────────────────────────────────────────
 log "Installing conky widgets"
 mkdir -p "$CONKY_DIR" "$AUTOSTART"
-cp -f "$REPO_DIR"/config/conky/{clock.conf,stats.conf,scale.lua,weather.sh,progress.sh} "$CONKY_DIR/"
+cp -f "$REPO_DIR"/config/conky/{clock.conf,clock.lua,stats.conf,scale.lua,weather.sh,progress.sh} "$CONKY_DIR/"
 chmod +x "$CONKY_DIR"/weather.sh "$CONKY_DIR"/progress.sh
 [ -f "$CONKY_DIR/weather.conf" ] || cp "$REPO_DIR/config/conky/weather.conf.example" "$CONKY_DIR/weather.conf"
 
@@ -250,7 +280,7 @@ Exec=plank
 X-GNOME-Autostart-enabled=true
 DESK
 
-# ── 7. xfce panel (transparent, left, auto-hide) ──────────────────────────────
+# ── 7. xfce panel (rounded translucent sidebar, right edge, auto-hide) ──────────────────────────────
 log "Applying Xfce panel layout"
 xfce4-panel --quit >/dev/null 2>&1 || true
 pkill -x xfconfd >/dev/null 2>&1 || true
@@ -258,20 +288,50 @@ sleep 1
 mkdir -p "$XFCONF_DIR" "$CONFIG_DIR/xfce4/panel"
 install -m 644 "$REPO_DIR/config/xfce4/xfce4-panel.xml" "$XFCONF_DIR/xfce4-panel.xml"
 install -m 644 "$REPO_DIR/config/xfce4/whiskermenu-1.rc" "$CONFIG_DIR/xfce4/panel/whiskermenu-1.rc"
+write_block "$CONFIG_DIR/gtk-3.0/gtk.css" "/* >>> sakura-xfce >>> */" "/* <<< sakura-xfce <<< */" < "$REPO_DIR/config/gtk/sakura.css"
+
+# ── 7b. terminal + prompt ─────────────────────────────────────────────────────
+log "Styling the terminal"
+if [[ "$(fc-match 'JetBrains Mono' family 2>/dev/null || true)" == *JetBrains* ]]; then TERM_FONT="JetBrains Mono 11"; else TERM_FONT="Monospace 11"; fi
+mkdir -p "$CONFIG_DIR/xfce4/terminal"
+sed "s|@FONT@|$TERM_FONT|" "$REPO_DIR/config/terminal/terminalrc" > "$CONFIG_DIR/xfce4/terminal/terminalrc"
+if [ "$NO_PROMPT" -eq 0 ]; then
+  write_block "$HOME/.bashrc" "# >>> sakura-xfce >>>" "# <<< sakura-xfce <<<" <<'EOS'
+# Sakura prompt: pink user, blue path, pink arrow
+case $- in *i*) PS1='\[\e[38;5;211m\]\u\[\e[0m\] \[\e[38;5;110m\]\w\[\e[0m\] \[\e[38;5;211m\]❯\[\e[0m\] ' ;; esac
+EOS
+fi
 
 # ── 8. xfconf settings (theme, wallpaper, compositor) ─────────────────────────
 log "Applying theme, wallpaper and compositor settings"
-xq() {  # xq <channel> <property> <type> <value>
-  xfconf-query -c "$1" -p "$2" --create -t "$3" -s "$4" 2>/dev/null \
-    || xfconf-query -c "$1" -p "$2" -s "$4" 2>/dev/null || warn "Could not set $1 $2"
+xset() {  # xset <channel> <property> <type> <value>   (quiet, returns failure)
+  xfconf-query -c "$1" -p "$2" --create -t "$3" -s "$4" >/dev/null 2>&1 \
+    || xfconf-query -c "$1" -p "$2" -s "$4" >/dev/null 2>&1
 }
+xq() { xset "$@" || warn "Could not set $1 $2"; }
 xq xsettings /Net/ThemeName     string "$GTK_THEME"
 xq xsettings /Net/IconThemeName string "$ICON_THEME"
-xq xfwm4 /general/theme             string "$GTK_THEME"
+if [ -n "$WM_THEME" ]; then
+  xq xfwm4 /general/theme           string "$WM_THEME"
+  xq xfwm4 /general/button_layout   string "CHM|"     # close, minimize, maximize on the left
+fi
 xq xfwm4 /general/use_compositing   bool   true
 xq xfwm4 /general/title_alignment   string center
 xq xfwm4 /general/shadow_opacity    int    55
 xq xfwm4 /general/show_dock_shadow  bool   false
+
+# battery: always shown in the sidebar, with the percentage next to the icon
+xset xfce4-power-manager /xfce4-power-manager/show-tray-icon bool true \
+  || xset xfce4-power-manager /xfce4-power-manager/show-tray-icon int 1 || true
+xset xfce4-power-manager /xfce4-power-manager/show-panel-label int 1 || true
+
+# file manager: no menubar / statusbar, sidebar + path buttons
+xq thunar /last-menubar-visible   bool   false
+xq thunar /last-statusbar-visible bool   false
+xq thunar /last-side-pane         string ThunarShortcutsPane
+xq thunar /last-location-bar      string ThunarLocationButtons
+xq thunar /misc-folders-first     bool   true
+xq thunar /misc-full-path-in-title bool  false
 
 # wallpaper: every monitor/workspace entry xfdesktop knows about
 mapfile -t wall_props < <(xfconf-query -c xfce4-desktop -l 2>/dev/null | grep -E '/last-image$' || true)
@@ -286,6 +346,7 @@ xfdesktop --reload >/dev/null 2>&1 || true
 # ── 9. (re)start everything ───────────────────────────────────────────────────
 log "Starting panel, dock and widgets"
 ( setsid xfce4-panel >/dev/null 2>&1 & )
+thunar -q >/dev/null 2>&1 || true
 pkill -x plank >/dev/null 2>&1 || true
 pkill -x conky >/dev/null 2>&1 || true
 sleep 1
@@ -295,5 +356,5 @@ sleep 1
 
 echo
 log "Done! Sakura Xfce is installed."
-info "Move your mouse to the far-left edge to reveal the sidebar."
+info "Push the mouse against the far-right edge to reveal the sidebar."
 info "If anything looks off, log out and back in once. Undo everything with ./uninstall.sh"

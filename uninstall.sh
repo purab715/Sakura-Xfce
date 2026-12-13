@@ -19,6 +19,16 @@ rm -rf "$CONFIG_DIR/conky/sakura"
 rm -rf "$HOME/.local/share/plank/themes/Sakura" "$HOME/.local/share/plank/themes/Sakura-Glass"
 rm -rf "$HOME/.local/share/backgrounds/sakura-xfce" "$HOME/.local/share/fonts/sakura-xfce"
 rm -f  "$CONFIG_DIR/xfce4/panel/whiskermenu-1.rc"
+
+# remove only our marked blocks (never overwrite files you may have edited since)
+strip_block() {  # strip_block FILE BEGIN END
+  [ -f "$1" ] || return 0
+  local tmp; tmp="$(mktemp)"
+  awk -v b="$2" -v e="$3" '$0==b{skip=1} !skip{print} $0==e{skip=0}' "$1" > "$tmp" && cat "$tmp" > "$1"
+  rm -f "$tmp"
+}
+strip_block "$CONFIG_DIR/gtk-3.0/gtk.css" "/* >>> sakura-xfce >>> */" "/* <<< sakura-xfce <<< */"
+strip_block "$HOME/.bashrc" "# >>> sakura-xfce >>>" "# <<< sakura-xfce <<<"
 dconf reset -f /net/launchpad/plank/docks/dock1/ >/dev/null 2>&1 || true
 rm -rf "$CONFIG_DIR/plank/dock1/launchers"
 
@@ -31,6 +41,11 @@ if [ -n "$BACKUP" ] && [ -d "$BACKUP" ]; then
   [ -d "$BACKUP/panel" ]  && cp -a "$BACKUP/panel/." "$CONFIG_DIR/xfce4/panel/"
   [ -d "$BACKUP/plank" ]  && cp -a "$BACKUP/plank/." "$CONFIG_DIR/plank/"
   [ -d "$BACKUP/conky" ]  && cp -a "$BACKUP/conky/." "$CONFIG_DIR/conky/"
+  if [ -d "$BACKUP/terminal" ]; then
+    mkdir -p "$CONFIG_DIR/xfce4/terminal"; cp -a "$BACKUP/terminal/." "$CONFIG_DIR/xfce4/terminal/"
+  else
+    rm -f "$CONFIG_DIR/xfce4/terminal/terminalrc"
+  fi
   [ -s "$BACKUP/plank.dconf" ] && dconf load /net/launchpad/plank/ < "$BACKUP/plank.dconf" || true
   ( setsid xfce4-panel >/dev/null 2>&1 & )
   xfdesktop --reload >/dev/null 2>&1 || true
@@ -39,4 +54,4 @@ else
 fi
 
 echo "🌸 Done. Installed packages (plank, conky, papirus, …) were left in place; remove with apt if you like."
-echo "   Colloid themes (if you want them gone):  rm -rf ~/.themes/Colloid-*"
+echo "   Themes (if you want them gone):  rm -rf ~/.themes/Colloid-* ~/.themes/WhiteSur-*"

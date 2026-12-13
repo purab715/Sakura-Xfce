@@ -1,0 +1,26 @@
+/* Sakura Xfce: translucent, rounded, pinkish sidebar (no solid overlay) */
+#XfcePanelWindow,
+.xfce4-panel.background {
+  background-color: rgba(244, 167, 185, 0.20);
+  background-image: none;
+  border: 1px solid rgba(255, 255, 255, 0.40);
+  border-right-width: 0;
+  border-radius: 22px 0 0 22px;
+  box-shadow: none;
+}
+
+.xfce4-panel button,
+.xfce4-panel button:checked {
+  background: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  border-radius: 12px;
+  padding: 3px;
+}
+.xfce4-panel button:hover   { background-color: rgba(255, 255, 255, 0.38); }
+.xfce4-panel button:active,
+.xfce4-panel button:checked { background-color: rgba(255, 255, 255, 0.55); }
+
+/* breathing room inside the terminal */
+vte-terminal, VteTerminal { padding: 10px 14px; }
