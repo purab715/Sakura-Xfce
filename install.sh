@@ -142,8 +142,9 @@ if [ "$SKIP_PKGS" -eq 0 ]; then
   apt_update_with_repair
   sudo apt-get install -y "${PKGS[@]}" \
     || die "Package install failed. Fix the apt error above (see README → Troubleshooting) or install the packages manually and re-run with --skip-packages."
-  sudo apt-get install -y fonts-jetbrains-mono >/dev/null 2>&1 \
-    || info "fonts-jetbrains-mono not available; the terminal will use the system monospace font"
+  for pkg in fonts-jetbrains-mono breeze-icon-theme; do   # optional extras, one by one so a missing one can't block the others
+    sudo apt-get install -y "$pkg" >/dev/null 2>&1 || info "$pkg not available (optional); using system fallbacks"
+  done
 else
   info "Skipping package installation (--skip-packages)"
 fi
@@ -176,42 +177,64 @@ cp -f "$REPO_DIR/wallpapers/sakura-sunrise.jpg" "$WALLPAPER"
 
 # ── 4. GTK / window theme + icons ─────────────────────────────────────────────
 GTK_THEME="Adwaita"; ICON_THEME="Papirus"; WM_THEME=""
+ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons"
 if [ "$SKIP_THEME" -eq 0 ]; then
-  mkdir -p "$HOME/.themes"
+  mkdir -p "$HOME/.themes" "$ICON_DIR"
 
-  log "Installing Colloid GTK theme (pink / light)"
+  log "Installing Colloid GTK theme (light, neutral)"
   if git clone --depth=1 https://github.com/vinceliuice/Colloid-gtk-theme "$TMP/colloid" >/dev/null 2>&1; then
     ( cd "$TMP/colloid" \
-      && { ./install.sh -d "$HOME/.themes" -t pink -c light --tweaks rimless >/dev/null 2>&1 \
-           || ./install.sh -d "$HOME/.themes" -t pink -c light >/dev/null 2>&1; } ) \
+      && { ./install.sh -d "$HOME/.themes" -c light --tweaks rimless >/dev/null 2>&1 \
+           || ./install.sh -d "$HOME/.themes" -c light >/dev/null 2>&1; } ) \
       || warn "Colloid install script failed"
   else
     warn "Could not download Colloid-gtk-theme (offline?)"
   fi
-  if [ -d "$HOME/.themes/Colloid-Pink-Light/gtk-3.0" ]; then
-    GTK_THEME="Colloid-Pink-Light"
+  if [ -d "$HOME/.themes/Colloid-Light/gtk-3.0" ]; then
+    GTK_THEME="Colloid-Light"
   else
     warn "Falling back to Adwaita GTK theme"
   fi
 
-  log "Installing WhiteSur window buttons (clean macOS-style traffic lights)"
+  # Window frame comes from WhiteSur; the buttons are replaced with Windows-11-style circular ones
+  log "Building the window theme (Windows 11 style circular buttons)"
   if git clone --depth=1 https://github.com/vinceliuice/WhiteSur-gtk-theme "$TMP/whitesur" >/dev/null 2>&1; then
-    ( cd "$TMP/whitesur" && ./install.sh -d "$HOME/.themes" -t pink -c light -o normal >/dev/null 2>&1 ) \
-      || warn "WhiteSur install script failed (window buttons will use the Colloid style)"
+    ( cd "$TMP/whitesur" && ./install.sh -d "$HOME/.themes" -c light -o normal >/dev/null 2>&1 ) \
+      || warn "WhiteSur install script failed"
   else
     warn "Could not download WhiteSur-gtk-theme (offline?)"
   fi
-  if [ -d "$HOME/.themes/WhiteSur-Light-pink/xfwm4" ]; then
-    WM_THEME="WhiteSur-Light-pink"
+  if [ -d "$HOME/.themes/WhiteSur-Light/xfwm4" ]; then
+    rm -rf "$HOME/.themes/Sakura-Win11"
+    mkdir -p "$HOME/.themes/Sakura-Win11/xfwm4"
+    cp -a "$HOME/.themes/WhiteSur-Light/xfwm4/." "$HOME/.themes/Sakura-Win11/xfwm4/"
+    cp -f "$REPO_DIR"/config/xfwm4/buttons/*.png "$HOME/.themes/Sakura-Win11/xfwm4/"
+    # darker title text, a little air between the round buttons
+    sed -i -e 's/^active_text_color=.*/active_text_color=#2b2b2b/' \
+           -e 's/^inactive_text_color=.*/inactive_text_color=#8c8c8c/' \
+           -e 's/^button_spacing=.*/button_spacing=2/' "$HOME/.themes/Sakura-Win11/xfwm4/themerc"
+    WM_THEME="Sakura-Win11"
   elif [ -d "$HOME/.themes/$GTK_THEME/xfwm4" ]; then
+    warn "Using the $GTK_THEME window frame (no circular Windows 11 buttons)"
     WM_THEME="$GTK_THEME"
   fi
 
-  log "Setting up Papirus icons (pink folders)"
-  if [ -d /usr/share/icons/Papirus-Light ]; then ICON_THEME="Papirus-Light"; fi
-  if git clone --depth=1 https://github.com/PapirusDevelopmentTeam/papirus-folders "$TMP/pf" >/dev/null 2>&1; then
-    sudo "$TMP/pf/papirus-folders" -C pink --theme "$ICON_THEME" >/dev/null 2>&1 \
-      || info "papirus-folders could not recolor folders (not fatal)"
+  log "Installing Windows 11 icons (files, folders, apps)"
+  if git clone --depth=1 https://github.com/yeyushengfan258/Win11-icon-theme "$TMP/win11" >/dev/null 2>&1; then
+    ( cd "$TMP/win11" && ./install.sh -d "$ICON_DIR" -t default >/dev/null 2>&1 ) \
+      || warn "Win11 icon install script failed"
+  else
+    warn "Could not download Win11-icon-theme (offline?)"
+  fi
+  if [ -d "$ICON_DIR/Win11" ]; then
+    ICON_THEME="Win11"
+    # fall back to Papirus for any app icon Win11 doesn't ship
+    fallback="Papirus"; [ -d /usr/share/icons/Papirus-Light ] && fallback="Papirus-Light"
+    sed -i "s/^Inherits=.*/Inherits=hicolor,breeze,$fallback/" "$ICON_DIR/Win11/index.theme" || true
+    gtk-update-icon-cache -q -f -t "$ICON_DIR/Win11" >/dev/null 2>&1 || true
+  else
+    warn "Falling back to Papirus icons"
+    [ -d /usr/share/icons/Papirus-Light ] && ICON_THEME="Papirus-Light"
   fi
 else
   info "Skipping GTK/icon/window theme (--skip-theme)"
@@ -223,8 +246,8 @@ info "GTK theme: $GTK_THEME   Window buttons: ${WM_THEME:-unchanged}   Icons: $I
 # ── 5. conky ──────────────────────────────────────────────────────────────────
 log "Installing conky widgets"
 mkdir -p "$CONKY_DIR" "$AUTOSTART"
-cp -f "$REPO_DIR"/config/conky/{clock.conf,clock.lua,stats.conf,scale.lua,weather.sh,progress.sh} "$CONKY_DIR/"
-chmod +x "$CONKY_DIR"/weather.sh "$CONKY_DIR"/progress.sh
+cp -f "$REPO_DIR"/config/conky/{clock.conf,clock.lua,stats.conf,stats.lua,pixel.lua,scale.lua,weather.sh} "$CONKY_DIR/"
+chmod +x "$CONKY_DIR"/weather.sh
 [ -f "$CONKY_DIR/weather.conf" ] || cp "$REPO_DIR/config/conky/weather.conf.example" "$CONKY_DIR/weather.conf"
 
 cat > "$AUTOSTART/sakura-conky.desktop" <<DESK
@@ -313,12 +336,20 @@ xq xsettings /Net/ThemeName     string "$GTK_THEME"
 xq xsettings /Net/IconThemeName string "$ICON_THEME"
 if [ -n "$WM_THEME" ]; then
   xq xfwm4 /general/theme           string "$WM_THEME"
-  xq xfwm4 /general/button_layout   string "CHM|"     # close, minimize, maximize on the left
+  xq xfwm4 /general/button_layout   string "|HMC"     # minimize, maximize, close on the right (Windows order)
+  xq xfwm4 /general/title_alignment string left
 fi
 xq xfwm4 /general/use_compositing   bool   true
-xq xfwm4 /general/title_alignment   string center
 xq xfwm4 /general/shadow_opacity    int    55
 xq xfwm4 /general/show_dock_shadow  bool   false
+
+# Alt-Tab: centered icon tiles (styled by sakura.css), live preview of the selected window
+xq xfwm4 /general/cycle_tabwin_mode int  0
+xq xfwm4 /general/cycle_preview     bool true
+xq xfwm4 /general/cycle_draw_frame  bool false
+xq xfwm4 /general/cycle_workspaces  bool false
+xq xfwm4 /general/cycle_minimum     bool true
+xq xfwm4 /general/cycle_hidden      bool true
 
 # battery: always shown in the sidebar, with the percentage next to the icon
 xset xfce4-power-manager /xfce4-power-manager/show-tray-icon bool true \

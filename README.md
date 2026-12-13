@@ -17,21 +17,23 @@
 | Piece | What it does |
 |---|---|
 | **Wallpaper** | Watercolor sunrise with cherry blossoms (`wallpapers/sakura-sunrise.jpg`) |
-| **Clock** | Dot-matrix **pixel clock at the top left**: 7×12-pixel digits on a faint ghost grid, blinking colon, vertical weekday, date, month and live temperature, all drawn in pixel art with cairo |
-| **Stats** | CPU / RAM, **battery** (laptops) and year / month progress, bottom right, always visible |
+| **Clock** | Dot-matrix **pixel clock at the top left**: big 7×12-pixel digits, blinking colon, vertical weekday, date, month and live temperature, all drawn in pixel art with cairo |
+| **Stats** | Pixel-art **CPU / RAM / battery** with large pixel numbers and segmented pixel bars, plus year / month progress, next to the clock. Bars turn pink when CPU/RAM is high or the battery is low |
 | **Dock** | [Plank](https://launchpad.net/plank): compact (36px icons), fully transparent background, bounce + zoom on hover, centered at the bottom |
-| **Sidebar** | Auto-hiding panel on the **right edge**: translucent pinkish tint with rounded corners (no solid overlay). Menu, tray, volume, **battery with percentage (always shown)**, clock, session buttons |
-| **Window buttons** | Clean macOS-style traffic lights (close / minimize / maximize) on the left of the title bar, from [WhiteSur](https://github.com/vinceliuice/WhiteSur-gtk-theme) |
-| **Terminal** | Xfce Terminal: no menubar or scrollbar, translucent ink-navy background, JetBrains Mono, soft sakura palette, and a minimal pink prompt |
-| **File manager** | Thunar: no menubar or status bar, sidebar + path buttons, Colloid pink-light styling |
-| **Theme & icons** | [Colloid](https://github.com/vinceliuice/Colloid-gtk-theme) pink-light GTK theme (rimless), [Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme) icons with pink folders |
+| **Sidebar** | Auto-hiding panel on the **right edge**: neutral translucent frost with rounded corners (no color tint). Menu, tray, volume, **battery with percentage (always shown)**, clock, session buttons |
+| **Window buttons** | **Windows 11 style glyphs on circular buttons** (minimize, maximize / restore, close with a red hover) on the right of the title bar |
+| **Alt-Tab** | Clean Windows-style switcher: centered icon tiles on a frosted rounded card with a blue selection outline, plus a live preview of the selected window |
+| **File icons** | [Win11 icon theme](https://github.com/yeyushengfan258/Win11-icon-theme): Windows-style folders, file types and apps (falls back to Papirus for anything missing) |
+| **Terminal** | Xfce Terminal: no menubar or scrollbar, translucent ink-navy background, JetBrains Mono, soft palette, minimal prompt |
+| **File manager** | Thunar: no menubar or status bar, sidebar + path buttons |
+| **Theme** | [Colloid](https://github.com/vinceliuice/Colloid-gtk-theme) light GTK theme (rimless) |
 
 ## Install
 
 ```bash
-git clone https://github.com/purab715/sakura-xfce.git
+git clone https://github.com/<your-username>/sakura-xfce.git
 cd sakura-xfce
-bash install.sh
+./install.sh
 ```
 
 That's it. The installer asks once for confirmation, installs the packages it needs (sudo), backs up your current settings, applies everything and restarts the panel, dock and widgets. If something looks off, log out and back in once.
@@ -76,14 +78,18 @@ dconf write /net/launchpad/plank/docks/dock1/theme "'Sakura-Glass'"
 
 Icon size and zoom: `icon-size` (default 36) and `zoom-percent` (default 175) under the same dconf path, or `plank --preferences`.
 
-**Sidebar.** Layout lives in `config/xfce4/xfce4-panel.xml` (edit before installing, or use *Panel Preferences* afterwards); the pink translucent rounded look lives in `config/gtk/sakura.css` (installed into `~/.config/gtk-3.0/gtk.css`).
+**Stats position.** The stats sit next to the clock on the empty paper area, where dark pixels stay readable. Move them by editing `alignment`, `gap_x` and `gap_y` in `~/.config/conky/sakura/stats.conf` (the clock has the same settings in `clock.conf`), then `pkill conky` and relaunch with the two commands from `~/.config/autostart/sakura-conky.desktop`.
 
-- Tint strength: the `0.20` in `background-color: rgba(244, 167, 185, 0.20)` (0 = fully clear)
+**Sidebar.** Layout lives in `config/xfce4/xfce4-panel.xml` (edit before installing, or use *Panel Preferences* afterwards); the frosted rounded look lives in `config/gtk/sakura.css` (installed into `~/.config/gtk-3.0/gtk.css`).
+
+- Frost strength: the `0.22` in `background-color: rgba(255, 255, 255, 0.22)` (0 = fully clear). Want a tint? Change the `255, 255, 255` to any color, e.g. `244, 167, 185` for sakura pink
 - Corner roundness: `border-radius`
 - Always visible instead of auto-hide: `autohide-behavior` → `0`
 - Other edge: `position` `p=` → `3` right · `7` left · `11` top · `12` bottom (for top/bottom also set `mode` → `0`; for the left edge flip `border-radius` to `0 22px 22px 0` and `border-right-width` to `border-left-width` in the CSS)
 
-**Window buttons.** On the left by default. To move them to the right: `xfconf-query -c xfwm4 -p /general/button_layout -s "|HMC"`.
+**Window buttons.** Windows order on the right (`|HMC`). For macOS order on the left: `xfconf-query -c xfwm4 -p /general/button_layout -s "CHM|"`. The button images are generated by `tools/gen_win11_buttons.py` (needs Pillow) into `config/xfwm4/buttons/` if you want other sizes or colors.
+
+**Alt-Tab.** Styled in the `#xfwm-tabwin` rules of `config/gtk/sakura.css` (selection color is `#4c8dff`). xfwm4 can't show window thumbnails inside the switcher itself; it shows a live preview of the selected window instead. For a list with window titles, set `xfconf-query -c xfwm4 -p /general/cycle_tabwin_mode -s 1`.
 
 **Prompt.** Added as a clearly marked block at the end of `~/.bashrc` (between `# >>> sakura-xfce >>>` markers). Delete the block or install with `--no-prompt` to skip it.
 
@@ -93,7 +99,7 @@ Icon size and zoom: `icon-size` (default 36) and `zoom-percent` (default 175) un
 - **Conky shows a solid box or nothing:** make sure the compositor is on (*Settings → Window Manager Tweaks → Compositor*). If it still misbehaves, change `own_window_type = 'desktop'` to `'normal'` in both `.conf` files.
 - **The pixel clock doesn't appear:** run `conky -c ~/.config/conky/sakura/clock.conf` in a terminal and read the error. The clock needs the `conky-all` package (the cairo build), not `conky-std`.
 - **Dock icons have no zoom / the dock has a dark box:** the compositor must be on (*Window Manager Tweaks → Compositor*). Restart the dock with `pkill plank; plank &`.
-- **Sidebar isn't pink / rounded:** check that `~/.config/gtk-3.0/gtk.css` contains the `sakura-xfce` block, then restart the panel: `xfce4-panel -r`.
+- **Sidebar isn't rounded / frosted:** check that `~/.config/gtk-3.0/gtk.css` contains the `sakura-xfce` block, then restart the panel: `xfce4-panel -r`.
 - **No battery in the sidebar:** on desktops without a battery it is hidden on purpose.
 - **Weather shows `--°C`:** no internet, or wttr.in is rate limiting you; the last good value is cached.
 - **Panel didn't change:** log out and in; the installer swaps `xfce4-panel.xml` while the panel is stopped, which some setups need a fresh login to pick up.
@@ -103,10 +109,12 @@ Icon size and zoom: `icon-size` (default 36) and `zoom-percent` (default 175) un
 
 ```
 install.sh / uninstall.sh      entry points
-config/conky/                  clock.conf + clock.lua (dot-matrix clock), stats.conf, scale.lua, weather.sh, progress.sh
+config/conky/                  clock + stats widgets (.conf + .lua), pixel.lua (shared pixel-art drawing), scale.lua, weather.sh
 config/plank/                  Sakura + Sakura-Glass dock themes, dock defaults
 config/xfce4/                  panel layout (xfce4-panel.xml), whisker menu
-config/gtk/                    sakura.css (rounded translucent sidebar, terminal padding)
+config/xfwm4/buttons/          Windows 11 style circular window buttons (PNG)
+tools/                         gen_win11_buttons.py (regenerates the button PNGs)
+config/gtk/                    sakura.css (frosted sidebar, Alt-Tab, terminal padding)
 config/terminal/               terminalrc (Xfce Terminal)
 fonts/                         Silkscreen (OFL)
 wallpapers/                    sakura-sunrise.jpg
@@ -116,7 +124,7 @@ wallpapers/                    sakura-sunrise.jpg
 
 - Scripts and configs in this repo: **MIT** (see `LICENSE`).
 - [Silkscreen](https://github.com/googlefonts/silkscreen): SIL OFL 1.1 (`fonts/OFL.txt`).
-- [Colloid GTK theme](https://github.com/vinceliuice/Colloid-gtk-theme) and [WhiteSur GTK theme](https://github.com/vinceliuice/WhiteSur-gtk-theme) (window buttons) by vinceliuice, and [Papirus icons](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme): GPL-3.0. They are downloaded at install time, not redistributed here.
+- [Colloid GTK theme](https://github.com/vinceliuice/Colloid-gtk-theme) and [WhiteSur GTK theme](https://github.com/vinceliuice/WhiteSur-gtk-theme) (window buttons) by vinceliuice, [Win11 icon theme](https://github.com/yeyushengfan258/Win11-icon-theme) by yeyushengfan258, and [Papirus icons](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme) (fallback): GPL-3.0. They are downloaded at install time, not redistributed here.
 - Plank, Conky, Xfce: their respective upstream licenses.
 - **Wallpaper:** `wallpapers/sakura-sunrise.jpg`. Add the author/source/license here before publishing, or replace it with an image you have rights to.
 - Inspired by the Conky pixel-clock desktop style that's popular in the Linux rice community.

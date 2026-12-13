@@ -17,7 +17,7 @@ echo "🌸 Removing Sakura files"
 rm -f  "$CONFIG_DIR/autostart/sakura-conky.desktop" "$CONFIG_DIR/autostart/plank.desktop"
 rm -rf "$CONFIG_DIR/conky/sakura"
 rm -rf "$HOME/.local/share/plank/themes/Sakura" "$HOME/.local/share/plank/themes/Sakura-Glass"
-rm -rf "$HOME/.local/share/backgrounds/sakura-xfce" "$HOME/.local/share/fonts/sakura-xfce"
+rm -rf "$HOME/.themes/Sakura-Win11" "$HOME/.local/share/backgrounds/sakura-xfce" "$HOME/.local/share/fonts/sakura-xfce"
 rm -f  "$CONFIG_DIR/xfce4/panel/whiskermenu-1.rc"
 
 # remove only our marked blocks (never overwrite files you may have edited since)
@@ -54,4 +54,4 @@ else
 fi
 
 echo "🌸 Done. Installed packages (plank, conky, papirus, …) were left in place; remove with apt if you like."
-echo "   Themes (if you want them gone):  rm -rf ~/.themes/Colloid-* ~/.themes/WhiteSur-*"
+echo "   Themes/icons (if you want them gone):  rm -rf ~/.themes/Colloid-* ~/.themes/WhiteSur-* ~/.local/share/icons/Win11*"

@@ -1,9 +1,11 @@
-/* Sakura Xfce: translucent, rounded, pinkish sidebar (no solid overlay) */
+/* Sakura Xfce: neutral frosted sidebar, Windows-style Alt-Tab, terminal padding */
+
+/* ── sidebar: translucent, neutral (no color tint), rounded ─────────────── */
 #XfcePanelWindow,
 .xfce4-panel.background {
-  background-color: rgba(244, 167, 185, 0.20);
+  background-color: rgba(255, 255, 255, 0.22);
   background-image: none;
-  border: 1px solid rgba(255, 255, 255, 0.40);
+  border: 1px solid rgba(255, 255, 255, 0.45);
   border-right-width: 0;
   border-radius: 22px 0 0 22px;
   box-shadow: none;
@@ -18,9 +20,42 @@
   border-radius: 12px;
   padding: 3px;
 }
-.xfce4-panel button:hover   { background-color: rgba(255, 255, 255, 0.38); }
+.xfce4-panel button:hover   { background-color: rgba(255, 255, 255, 0.40); }
 .xfce4-panel button:active,
-.xfce4-panel button:checked { background-color: rgba(255, 255, 255, 0.55); }
+.xfce4-panel button:checked { background-color: rgba(255, 255, 255, 0.60); }
 
-/* breathing room inside the terminal */
+/* ── Alt-Tab (xfwm4 switcher): centered icon tiles on a frosted rounded card ── */
+#xfwm-tabwin {
+  padding: 14px;
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.60);
+  background-color: rgba(243, 244, 248, 0.84);
+  background-image: none;
+}
+#xfwm-tabwin button {
+  min-width: 0;
+  padding: 10px 8px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #1b1b1b;
+}
+#xfwm-tabwin button:hover {
+  background-color: rgba(0, 0, 0, 0.06);
+}
+#xfwm-tabwin button:checked,
+#xfwm-tabwin button:active,
+#xfwm-tabwin button:focus {
+  background-color: rgba(255, 255, 255, 0.90);
+  border-color: #4c8dff;
+  box-shadow: inset 0 0 0 1px #4c8dff;
+}
+#xfwm-tabwin label {
+  color: #1b1b1b;
+  font-weight: 600;
+}
+
+/* ── terminal: breathing room ───────────────────────────────────────────── */
 vte-terminal, VteTerminal { padding: 10px 14px; }
