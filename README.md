@@ -29,9 +29,9 @@
 ## Install
 
 ```bash
-git clone https://github.com/<your-username>/sakura-xfce.git
+git clone https://github.com/purab715/sakura-xfce.git
 cd sakura-xfce
-./install.sh
+bash install.sh
 ```
 
 That's it. The installer asks once for confirmation, installs the packages it needs (sudo), backs up your current settings, applies everything and restarts the panel, dock and widgets. If something looks off, log out and back in once.
