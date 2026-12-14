@@ -17,12 +17,12 @@
 | Piece | What it does |
 |---|---|
 | **Wallpaper** | Watercolor sunrise with cherry blossoms (`wallpapers/sakura-sunrise.jpg`) |
-| **Clock** | Dot-matrix **pixel clock at the top left**: big 7×12-pixel digits, blinking colon, vertical weekday, date, month and live temperature, all drawn in pixel art with cairo |
-| **Stats** | Pixel-art **CPU / RAM / battery** with large pixel numbers and segmented pixel bars, plus year / month progress, next to the clock. Bars turn pink when CPU/RAM is high or the battery is low |
+| **Clock** | Dot-matrix **pixel clock at the top left**: big 7×12-pixel digits (no background grid), blinking colon, and the weekday letters, date, month and live temperature underneath, all flush on the same left edge |
+| **Stats** | Pixel-art **CPU / RAM / battery** with large pixel numbers and segmented pixel bars, plus year / month progress, **bottom right** on a soft frosted card so it stays readable over the mountains. Bars turn pink when CPU/RAM is high or the battery is low |
 | **Dock** | [Plank](https://launchpad.net/plank): compact (36px icons), fully transparent background, bounce + zoom on hover, centered at the bottom |
 | **Sidebar** | Auto-hiding panel on the **right edge**: neutral translucent frost with rounded corners (no color tint). Menu, tray, volume, **battery with percentage (always shown)**, clock, session buttons |
-| **Window buttons** | **Windows 11 style glyphs on circular buttons** (minimize, maximize / restore, close with a red hover) on the right of the title bar |
-| **Alt-Tab** | Clean Windows-style switcher: centered icon tiles on a frosted rounded card with a blue selection outline, plus a live preview of the selected window |
+| **Window buttons** | Thin Windows 11 glyphs (menu chevron, minimize, maximize / restore, close) on the right of the title bar. Clean when idle; a **round** highlight appears on hover, red for close |
+| **Alt-Tab** | **3D flip switcher**: live window thumbnails fanned out in perspective over a blurred backdrop, cyan outline and title on the selected window. Hold Alt and tap Tab (Shift+Tab / arrows go back), release Alt to switch, Esc cancels, or click a window |
 | **File icons** | [Win11 icon theme](https://github.com/yeyushengfan258/Win11-icon-theme): Windows-style folders, file types and apps (falls back to Papirus for anything missing) |
 | **Terminal** | Xfce Terminal: no menubar or scrollbar, translucent ink-navy background, JetBrains Mono, soft palette, minimal prompt |
 | **File manager** | Thunar: no menubar or status bar, sidebar + path buttons |
@@ -38,7 +38,7 @@ cd sakura-xfce
 
 That's it. The installer asks once for confirmation, installs the packages it needs (sudo), backs up your current settings, applies everything and restarts the panel, dock and widgets. If something looks off, log out and back in once.
 
-Options: `--yes` (no prompt), `--fix-apt` (auto-disable broken apt repos), `--skip-packages`, `--skip-theme`, `--no-prompt` (leave your bash prompt alone), `--help`.
+Options: `--yes` (no prompt), `--fix-apt` (auto-disable broken apt repos), `--skip-packages`, `--skip-theme`, `--no-prompt` (leave your bash prompt alone), `--no-switcher` (keep xfwm4's Alt-Tab), `--help`.
 
 > Got *"permission denied"*? Run it as `bash install.sh`, or `chmod +x install.sh uninstall.sh` first (extracting from some zips / drives drops the executable bit).
 
@@ -78,7 +78,7 @@ dconf write /net/launchpad/plank/docks/dock1/theme "'Sakura-Glass'"
 
 Icon size and zoom: `icon-size` (default 36) and `zoom-percent` (default 175) under the same dconf path, or `plank --preferences`.
 
-**Stats position.** The stats sit next to the clock on the empty paper area, where dark pixels stay readable. Move them by editing `alignment`, `gap_x` and `gap_y` in `~/.config/conky/sakura/stats.conf` (the clock has the same settings in `clock.conf`), then `pkill conky` and relaunch with the two commands from `~/.config/autostart/sakura-conky.desktop`.
+**Stats position / card.** The stats live bottom right in `~/.config/conky/sakura/stats.conf` (`alignment`, `gap_x`, `gap_y`). The frosted card behind them is on by default because the dark mountains would swallow navy pixels; set `CARD = false` at the top of `stats.lua` for bare pixels. After editing, `pkill conky` and start the two widgets again with the commands in `~/.config/autostart/sakura-conky.desktop`.
 
 **Sidebar.** Layout lives in `config/xfce4/xfce4-panel.xml` (edit before installing, or use *Panel Preferences* afterwards); the frosted rounded look lives in `config/gtk/sakura.css` (installed into `~/.config/gtk-3.0/gtk.css`).
 
@@ -87,9 +87,13 @@ Icon size and zoom: `icon-size` (default 36) and `zoom-percent` (default 175) un
 - Always visible instead of auto-hide: `autohide-behavior` → `0`
 - Other edge: `position` `p=` → `3` right · `7` left · `11` top · `12` bottom (for top/bottom also set `mode` → `0`; for the left edge flip `border-radius` to `0 22px 22px 0` and `border-right-width` to `border-left-width` in the CSS)
 
-**Window buttons.** Windows order on the right (`|HMC`). For macOS order on the left: `xfconf-query -c xfwm4 -p /general/button_layout -s "CHM|"`. The button images are generated by `tools/gen_win11_buttons.py` (needs Pillow) into `config/xfwm4/buttons/` if you want other sizes or colors.
+**Window buttons.** Windows order on the right (`|OHMC`: menu chevron, minimize, maximize, close). To drop the chevron: `xfconf-query -c xfwm4 -p /general/button_layout -s "|HMC"`; for macOS order on the left: `"CHM|"`. The images come from `tools/gen_win11_buttons.py` (needs Pillow) into `config/xfwm4/buttons/`; edit the colors or stroke width there and re-run it.
 
-**Alt-Tab.** Styled in the `#xfwm-tabwin` rules of `config/gtk/sakura.css` (selection color is `#4c8dff`). xfwm4 can't show window thumbnails inside the switcher itself; it shows a live preview of the selected window instead. For a list with window titles, set `xfconf-query -c xfwm4 -p /general/cycle_tabwin_mode -s 1`.
+**Alt-Tab (3D switcher).** `bin/sakura-switcher` is a small Python daemon (GTK + libwnck + Pillow) started at login, so Alt+Tab opens instantly. The installer rebinds Alt+Tab and Alt+Shift+Tab to it (and releases xfwm4's own binding). Tweak the stack in the `Look` class at the top of the script (`dx`, `dy`, `dz` = how the windows fan out, `yaw` = tilt, `dist` = perspective strength, `unit` = size), then `pkill -f "sakura-switcher --daemon"`; it restarts on the next Alt+Tab. Notes:
+
+- It needs the compositor (to be translucent) and takes a live picture of each window; minimized windows show an icon card instead.
+- To keep xfwm4's built-in switcher instead, install with `--no-switcher` (it is still styled by the `#xfwm-tabwin` rules in `config/gtk/sakura.css`).
+- To hand Alt+Tab back by hand: `xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Alt>Tab' -r` and `xfconf-query -c xfce4-keyboard-shortcuts -p '/xfwm4/custom/<Alt>Tab' --create -t string -s cycle_windows_key`, or just run `./uninstall.sh`.
 
 **Prompt.** Added as a clearly marked block at the end of `~/.bashrc` (between `# >>> sakura-xfce >>>` markers). Delete the block or install with `--no-prompt` to skip it.
 
@@ -97,6 +101,7 @@ Icon size and zoom: `icon-size` (default 36) and `zoom-percent` (default 175) un
 
 - **`apt` says a repository "does not have a Release file" / "is not signed" / "can't be done securely, and is therefore disabled by default"** (typical for abandoned PPAs such as `teejee2008`): the installer detects the offending source files and asks to disable them (renamed to `*.sakura-disabled`). Use `bash install.sh --fix-apt` to do it without asking. Undo with `sudo mv /etc/apt/sources.list.d/<file>.sakura-disabled /etc/apt/sources.list.d/<file>`. If it couldn't identify the repo, run `sudo apt-get update 2>&1 | grep -E "^(E|W):"` to see it and remove it manually; the installer continues either way.
 - **Conky shows a solid box or nothing:** make sure the compositor is on (*Settings → Window Manager Tweaks → Compositor*). If it still misbehaves, change `own_window_type = 'desktop'` to `'normal'` in both `.conf` files.
+- **Alt+Tab does nothing / looks wrong:** run `~/.local/bin/sakura-switcher --daemon` in a terminal and read the error (it needs `python3-gi`, `gir1.2-wnck-3.0`, `python3-pil`; the installer adds them). Make sure the compositor is on. `pkill -f "sakura-switcher --daemon"` restarts it, and `./install.sh --no-switcher` goes back to xfwm4's switcher.
 - **The pixel clock doesn't appear:** run `conky -c ~/.config/conky/sakura/clock.conf` in a terminal and read the error. The clock needs the `conky-all` package (the cairo build), not `conky-std`.
 - **Dock icons have no zoom / the dock has a dark box:** the compositor must be on (*Window Manager Tweaks → Compositor*). Restart the dock with `pkill plank; plank &`.
 - **Sidebar isn't rounded / frosted:** check that `~/.config/gtk-3.0/gtk.css` contains the `sakura-xfce` block, then restart the panel: `xfce4-panel -r`.
@@ -112,7 +117,8 @@ install.sh / uninstall.sh      entry points
 config/conky/                  clock + stats widgets (.conf + .lua), pixel.lua (shared pixel-art drawing), scale.lua, weather.sh
 config/plank/                  Sakura + Sakura-Glass dock themes, dock defaults
 config/xfce4/                  panel layout (xfce4-panel.xml), whisker menu
-config/xfwm4/buttons/          Windows 11 style circular window buttons (PNG)
+config/xfwm4/buttons/          Windows 11 style window buttons (PNG)
+bin/                           sakura-switcher (3D Alt-Tab daemon) + sakura-switcher-trigger (what the shortcut runs)
 tools/                         gen_win11_buttons.py (regenerates the button PNGs)
 config/gtk/                    sakura.css (frosted sidebar, Alt-Tab, terminal padding)
 config/terminal/               terminalrc (Xfce Terminal)

@@ -14,6 +14,7 @@
 #    --skip-packages  don't run apt at all
 #    --skip-theme     keep your current GTK/icon/window theme
 #    --no-prompt      don't touch your bash prompt (~/.bashrc)
+#    --no-switcher    keep xfwm4's built-in Alt-Tab (skip the 3D switcher)
 # ──────────────────────────────────────────────────────────────────────────────
 set -Eeuo pipefail
 
@@ -28,7 +29,7 @@ WALL_DIR="$HOME/.local/share/backgrounds/sakura-xfce"
 FONT_DIR="$HOME/.local/share/fonts/sakura-xfce"
 PLANK_THEMES="$HOME/.local/share/plank/themes"
 
-ASSUME_YES=0; SKIP_PKGS=0; SKIP_THEME=0; FIX_APT=0; NO_PROMPT=0
+ASSUME_YES=0; SKIP_PKGS=0; SKIP_THEME=0; FIX_APT=0; NO_PROMPT=0; NO_SWITCHER=0
 APT_SOURCES_DIR="${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
 
 c_pink=$'\e[38;5;211m'; c_dim=$'\e[2m'; c_red=$'\e[31m'; c_off=$'\e[0m'
@@ -51,7 +52,7 @@ write_block() {
   { printf '\n%s\n' "$b"; printf '%s\n' "$body"; printf '%s\n' "$e"; } >> "$f"
 }
 
-usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,2\}//'; exit 0; }
+usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,2\}//'; exit 0; }
 
 for arg in "$@"; do
   case "$arg" in
@@ -60,6 +61,7 @@ for arg in "$@"; do
     --skip-packages)  SKIP_PKGS=1 ;;
     --skip-theme)     SKIP_THEME=1 ;;
     --no-prompt)      NO_PROMPT=1 ;;
+    --no-switcher)    NO_SWITCHER=1 ;;
     -h|--help)        usage ;;
     *) die "Unknown option: $arg (try --help)" ;;
   esac
@@ -138,7 +140,8 @@ if [ "$SKIP_PKGS" -eq 0 ]; then
   PKGS=(plank conky-all papirus-icon-theme
         xfce4-whiskermenu-plugin xfce4-pulseaudio-plugin xfce4-power-manager-plugins xfce4-notifyd
         git curl fontconfig dconf-cli x11-xserver-utils
-        sassc libglib2.0-dev-bin gtk2-engines-murrine gnome-themes-extra)
+        sassc libglib2.0-dev-bin gtk2-engines-murrine gnome-themes-extra
+        python3-gi python3-gi-cairo python3-cairo python3-pil gir1.2-gtk-3.0 gir1.2-wnck-3.0 xdotool)
   apt_update_with_repair
   sudo apt-get install -y "${PKGS[@]}" \
     || die "Package install failed. Fix the apt error above (see README → Troubleshooting) or install the packages manually and re-run with --skip-packages."
@@ -336,7 +339,7 @@ xq xsettings /Net/ThemeName     string "$GTK_THEME"
 xq xsettings /Net/IconThemeName string "$ICON_THEME"
 if [ -n "$WM_THEME" ]; then
   xq xfwm4 /general/theme           string "$WM_THEME"
-  xq xfwm4 /general/button_layout   string "|HMC"     # minimize, maximize, close on the right (Windows order)
+  xq xfwm4 /general/button_layout   string "|OHMC"    # menu chevron, minimize, maximize, close on the right
   xq xfwm4 /general/title_alignment string left
 fi
 xq xfwm4 /general/use_compositing   bool   true
@@ -364,6 +367,51 @@ xq thunar /last-location-bar      string ThunarLocationButtons
 xq thunar /misc-folders-first     bool   true
 xq thunar /misc-full-path-in-title bool  false
 
+# ── 8b. 3D Alt-Tab switcher ───────────────────────────────────────────────────
+BIN_DIR="$HOME/.local/bin"
+SWITCHER_ON=0
+if [ "$NO_SWITCHER" -eq 0 ]; then
+  log "Installing the 3D Alt-Tab switcher"
+  if python3 - >/dev/null 2>&1 <<'PY'
+import gi
+gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0")
+gi.require_version("GdkX11", "3.0"); gi.require_version("Wnck", "3.0")
+from gi.repository import Gtk, Gdk, GdkX11, Wnck
+import cairo, PIL
+PY
+  then
+    mkdir -p "$BIN_DIR" "$AUTOSTART"
+    install -m 755 "$REPO_DIR/bin/sakura-switcher" "$REPO_DIR/bin/sakura-switcher-trigger" "$BIN_DIR/"
+    cat > "$AUTOSTART/sakura-switcher.desktop" <<DESK
+[Desktop Entry]
+Type=Application
+Name=Sakura Switcher
+Comment=3D Alt-Tab window switcher
+Exec=$BIN_DIR/sakura-switcher --daemon
+X-GNOME-Autostart-enabled=true
+DESK
+    KS=xfce4-keyboard-shortcuts
+    # Only take over Alt+Tab when both shortcut sets are already customised (the normal state of a
+    # running Xfce session). Otherwise we'd risk wiping the default shortcuts, so we leave Alt+Tab alone.
+    if [ "$(xfconf-query -c "$KS" -p /xfwm4/custom/override 2>/dev/null || true)" = "true" ] \
+       && [ "$(xfconf-query -c "$KS" -p /commands/custom/override 2>/dev/null || true)" = "true" ]; then
+      for k in '<Alt>Tab' '<Alt><Shift>Tab' '<Shift><Alt>Tab'; do
+        xfconf-query -c "$KS" -p "/xfwm4/custom/$k" -r >/dev/null 2>&1 || true   # release xfwm4's own Alt+Tab
+      done
+      xset "$KS" "/commands/custom/<Alt>Tab"         string "$BIN_DIR/sakura-switcher-trigger"
+      xset "$KS" "/commands/custom/<Shift><Alt>Tab"  string "$BIN_DIR/sakura-switcher-trigger --prev"
+      xset "$KS" "/commands/custom/<Alt><Shift>Tab"  string "$BIN_DIR/sakura-switcher-trigger --prev"
+      SWITCHER_ON=1
+    else
+      warn "Keyboard shortcuts are not customised yet; keeping xfwm4's Alt+Tab. Log in once, then re-run ./install.sh."
+    fi
+  else
+    warn "python3-gi / libwnck / Pillow not importable; skipping the 3D Alt-Tab (xfwm4's switcher stays, styled by sakura.css)."
+  fi
+else
+  info "Skipping the 3D Alt-Tab switcher (--no-switcher)"
+fi
+
 # wallpaper: every monitor/workspace entry xfdesktop knows about
 mapfile -t wall_props < <(xfconf-query -c xfce4-desktop -l 2>/dev/null | grep -E '/last-image$' || true)
 [ "${#wall_props[@]}" -gt 0 ] || wall_props=(/backdrop/screen0/monitor0/workspace0/last-image)
@@ -384,6 +432,10 @@ sleep 1
 ( setsid plank >/dev/null 2>&1 & )
 ( setsid conky -c "$CONKY_DIR/clock.conf" >/dev/null 2>&1 & )
 ( setsid conky -c "$CONKY_DIR/stats.conf" >/dev/null 2>&1 & )
+if [ "$SWITCHER_ON" -eq 1 ]; then
+  pkill -f 'sakura-switcher --daemon' >/dev/null 2>&1 || true
+  ( setsid "$BIN_DIR/sakura-switcher" --daemon >/dev/null 2>&1 & )
+fi
 
 echo
 log "Done! Sakura Xfce is installed."

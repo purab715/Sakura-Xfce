@@ -10,10 +10,19 @@ XFCONF_DIR="$CONFIG_DIR/xfce4/xfconf/xfce-perchannel-xml"
 BACKUP="$(cat "$STATE_DIR/last-backup" 2>/dev/null || true)"
 
 echo "🌸 Stopping widgets"
+pkill -f 'sakura-switcher --daemon' >/dev/null 2>&1 || true
 pkill -x conky >/dev/null 2>&1 || true
 pkill -x plank >/dev/null 2>&1 || true
 
 echo "🌸 Removing Sakura files"
+# give Alt+Tab back to xfwm4
+KS=xfce4-keyboard-shortcuts
+for k in '<Alt>Tab' '<Shift><Alt>Tab' '<Alt><Shift>Tab'; do
+  xfconf-query -c "$KS" -p "/commands/custom/$k" -r >/dev/null 2>&1 || true
+done
+xfconf-query -c "$KS" -p '/xfwm4/custom/<Alt>Tab' --create -t string -s cycle_windows_key >/dev/null 2>&1 || true
+xfconf-query -c "$KS" -p '/xfwm4/custom/<Shift><Alt>Tab' --create -t string -s cycle_reverse_windows_key >/dev/null 2>&1 || true
+rm -f  "$HOME/.local/bin/sakura-switcher" "$HOME/.local/bin/sakura-switcher-trigger" "$CONFIG_DIR/autostart/sakura-switcher.desktop"
 rm -f  "$CONFIG_DIR/autostart/sakura-conky.desktop" "$CONFIG_DIR/autostart/plank.desktop"
 rm -rf "$CONFIG_DIR/conky/sakura"
 rm -rf "$HOME/.local/share/plank/themes/Sakura" "$HOME/.local/share/plank/themes/Sakura-Glass"

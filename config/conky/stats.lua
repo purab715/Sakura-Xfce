@@ -1,8 +1,11 @@
 -- Sakura Xfce :: pixel-art system stats (drawn with cairo, see pixel.lua)
--- CPU / RAM / battery with segmented pixel bars and 7x12 pixel numbers, plus year / month progress.
+-- CPU / RAM / battery with segmented pixel bars and 7x12 pixel numbers, plus year / month progress,
+-- on a soft frosted card so it stays readable over any part of the wallpaper.
 local HOME  = os.getenv("HOME")
 local SCALE = dofile(HOME .. "/.config/conky/sakura/scale.lua")
 local P     = dofile(HOME .. "/.config/conky/sakura/pixel.lua")
+
+local CARD = true          -- set to false for bare pixels without the frosted card
 
 -- battery (laptops only)
 local BAT
@@ -28,13 +31,35 @@ function conky_draw_stats()
   local uL = math.max(2, math.floor(5 * SCALE + 0.5))   -- pixel size of labels (5 rows)
   local uB = math.max(2, math.floor(6 * SCALE + 0.5))   -- pixel size of the bars
   local BAR_COLS = 18
-  local rowH  = 12 * uN
-  local xBar  = 31 * uL                                 -- bar starts after the label column (fits "MONTH")
-  local xNum  = xBar + BAR_COLS * uB + 4 * uB
+  local rowH   = 12 * uN
+  local rowGap = 4 * uN
+  local xBar   = 31 * uL                                -- bar starts after the label column (fits "MONTH")
+  local xNum   = xBar + BAR_COLS * uB + 4 * uB
+  local nrows  = BAT and 3 or 2
+
+  -- layout: content size -> card size -> origin (card sits in the bottom-right of the window)
+  local pad      = math.floor(26 * SCALE + 0.5)
+  local contentW = xNum + P.number_width("100", uN, 1) + 7 * uL
+  local contentH = nrows * (rowH + rowGap) + uN + 13 * uL
+  local cardW, cardH = contentW + 2 * pad, contentH + 2 * pad
+  local ox = conky_window.width  - cardW
+  local oy = conky_window.height - cardH
+
+  if CARD then
+    local r = math.floor(22 * SCALE + 0.5)
+    cairo_set_source_rgba(cr, 1, 1, 1, 0.66)
+    P.rrect(cr, ox, oy, cardW, cardH, r)
+    cairo_fill(cr)
+    cairo_set_source_rgba(cr, 1, 1, 1, 0.80)
+    cairo_set_line_width(cr, 1.5)
+    P.rrect(cr, ox + 0.75, oy + 0.75, cardW - 1.5, cardH - 1.5, r)
+    cairo_stroke(cr)
+  end
+  cairo_translate(cr, ox + pad, oy + pad)
 
   -- alert: CPU/RAM turn pink when high, battery turns pink when low
   local function metric(i, label, pct, color, extra, low_is_bad)
-    local y = (i - 1) * (rowH + 4 * uN)
+    local y = (i - 1) * (rowH + rowGap)
     local bad = low_is_bad and (pct <= 15) or (not low_is_bad and pct >= 85)
     local alert = bad and P.PINK or color
     P.text(cr, label, 0, y + (rowH - 5 * uL) / 2, uL, P.SLATE, 1.0)
@@ -49,25 +74,25 @@ function conky_draw_stats()
   metric(row, "CPU", num("${cpu cpu0}"), P.NAVY); row = row + 1
   metric(row, "RAM", num("${memperc}"),  P.NAVY); row = row + 1
   if BAT then
-    local charging = conky_parse("${battery_status " .. BAT .. "}"):lower():find("charg") ~= nil
-      and not conky_parse("${battery_status " .. BAT .. "}"):lower():find("dischar")
-    metric(row, "BAT", num("${battery_percent " .. BAT .. "}"), P.ORANGE, charging and "+" or nil, true); row = row + 1
+    local status = conky_parse("${battery_status " .. BAT .. "}"):lower()
+    local charging = status:find("charg") ~= nil and not status:find("dischar")
+    metric(row, "BAT", num("${battery_percent " .. BAT .. "}"), P.ORANGE, charging and "+" or nil, true)
+    row = row + 1
   end
 
   -- year / month progress (compact, pixel text + thin bars)
   local t = os.date("*t")
   local year_pct  = math.floor(t.yday / (days_in_month(t.year, 2) == 29 and 366 or 365) * 100)
   local month_pct = math.floor(t.day / days_in_month(t.year, t.month) * 100)
-  local y = (row - 1) * (rowH + 4 * uN) + uN
+  local y = (row - 1) * (rowH + rowGap) + uN
   local function small(label, pct, yy, color)
     P.text(cr, label, 0, yy, uL, P.SLATE, 1.0)
     P.bar(cr, xBar, yy, BAR_COLS, 1, uB, pct / 100, color)
-    local s = string.format("%d", pct)
-    local x = P.text(cr, s, xNum, yy, uL, color, 1.0)
+    local x = P.text(cr, string.format("%d", pct), xNum, yy, uL, color, 1.0)
     P.text(cr, "%", x, yy, uL, P.SLATE, 1.0)
   end
   small("YEAR",  year_pct,  y, P.PINK)
-  small("MONTH", month_pct, y + 5 * uL + 3 * uL, P.SLATE)
+  small("MONTH", month_pct, y + 8 * uL, P.SLATE)
 
   P.finish(cr, cs)
 end

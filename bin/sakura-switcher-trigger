@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Sends Alt+Tab (or Alt+Shift+Tab with --prev) to the Sakura Switcher daemon.
+# Starts the daemon first if it isn't running, so Alt+Tab keeps working even after a crash.
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+sig=USR1; [ "${1:-}" = "--prev" ] && sig=USR2
+pidf="${XDG_RUNTIME_DIR:-/tmp}/sakura-switcher.pid"
+
+alive() { [ -n "${pid:-}" ] && kill -0 "$pid" 2>/dev/null; }
+pid="$(cat "$pidf" 2>/dev/null || true)"
+if ! alive; then
+  setsid "$DIR/sakura-switcher" --daemon >/dev/null 2>&1 &
+  for _ in $(seq 1 50); do
+    sleep 0.1
+    pid="$(cat "$pidf" 2>/dev/null || true)"
+    alive && break
+  done
+fi
+alive && kill -"$sig" "$pid"
+exit 0

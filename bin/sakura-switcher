@@ -1,0 +1,658 @@
+#!/usr/bin/env python3
+"""
+Sakura Switcher: a Windows-11 style "flip" Alt-Tab for Xfce.
+
+  * live thumbnails of every window, warped into a 3D stack (perspective, rounded corners)
+  * blurred, darkened backdrop; the selected window gets a cyan outline and its title underneath
+  * hold Alt, tap Tab to cycle (Shift+Tab / arrows go back), release Alt to switch, Esc cancels
+
+It runs as a small background daemon (started at login) so it opens instantly; the Alt+Tab
+shortcut just sends it a signal (see sakura-switcher-trigger).
+
+  sakura-switcher --daemon              run the daemon (what autostart does)
+  sakura-switcher --snapshot out.png    render the switcher once to a PNG (for testing)
+        [--demo] [--sel 2] [--size 1920x1080]
+"""
+import argparse
+import math
+import os
+import signal
+import sys
+import time
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkX11", "3.0")
+from gi.repository import Gdk, GdkX11, GLib, Gtk  # noqa: E402
+
+import cairo  # noqa: E402
+from PIL import Image, ImageDraw, ImageFilter  # noqa: E402
+
+CYAN = (0.298, 0.761, 1.0)
+PAD = 3                      # transparent border around thumbnails (soft anti-aliased edges)
+MAX_THUMB = (760, 480)       # thumbnails are downscaled to this before warping (speed)
+MAX_FAN = 6.5                # panels further back than this are not drawn
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+#  geometry: a tiny software 3D (perspective) pipeline
+# ──────────────────────────────────────────────────────────────────────────────
+class Look:
+    """Tunable look of the stack. Units: world units, 1.0 = width of the front panel."""
+    dx = 0.19                # each panel further back shifts left by this much
+    dy = 0.115               # ... and up
+    dz = 0.50                # ... and away from the camera
+    yaw = math.radians(-12)  # rotation about the vertical axis (right edge closer)
+    dist = 3.4               # camera distance (smaller = stronger perspective)
+    cx, cy = 0.60, 0.53      # screen position of the front panel centre (fractions)
+    unit = 0.43              # pixels per world unit at z=0, as a fraction of screen width
+
+
+LOOK = Look()
+
+
+def solve8(A, B):
+    n = 8
+    M = [A[i][:] + [B[i]] for i in range(n)]
+    for c in range(n):
+        p = max(range(c, n), key=lambda r: abs(M[r][c]))
+        M[c], M[p] = M[p], M[c]
+        d = M[c][c]
+        if abs(d) < 1e-12:
+            return None
+        M[c] = [v / d for v in M[c]]
+        for r in range(n):
+            if r != c:
+                f = M[r][c]
+                if f:
+                    M[r] = [a - f * b for a, b in zip(M[r], M[c])]
+    return [M[i][n] for i in range(n)]
+
+
+def perspective_coeffs(dst, src):
+    """Coefficients for PIL's PERSPECTIVE transform: output (dst) pixel -> source (src) pixel."""
+    A, B = [], []
+    for (x, y), (u, v) in zip(dst, src):
+        A.append([x, y, 1, 0, 0, 0, -u * x, -u * y])
+        B.append(u)
+        A.append([0, 0, 0, x, y, 1, -v * x, -v * y])
+        B.append(v)
+    return solve8(A, B)
+
+
+def place(k, pw, ph, W, H):
+    """Screen-space corners (TL, TR, BR, BL) of the panel that is k steps behind the front."""
+    cs, sn = math.cos(LOOK.yaw), math.sin(LOOK.yaw)
+    unit = LOOK.unit * W
+    pts = []
+    for lx, ly in ((-pw / 2, ph / 2), (pw / 2, ph / 2), (pw / 2, -ph / 2), (-pw / 2, -ph / 2)):
+        x = -LOOK.dx * k + lx * cs
+        y = LOOK.dy * k + ly
+        z = LOOK.dz * k + lx * sn
+        s = LOOK.dist / max(0.2, LOOK.dist + z)
+        pts.append((LOOK.cx * W + x * unit * s, LOOK.cy * H - y * unit * s))
+    return pts
+
+
+def alpha_for(k):
+    if k < 0:                       # already passed: slides toward the viewer and fades
+        return max(0.0, 1.0 + k * 1.2)
+    if k > 4.0:
+        return max(0.0, 1.0 - (k - 4.0) / (MAX_FAN - 4.0))
+    return 1.0
+
+
+def in_poly(px, py, pts):
+    inside = False
+    j = len(pts) - 1
+    for i in range(len(pts)):
+        xi, yi = pts[i]
+        xj, yj = pts[j]
+        if (yi > py) != (yj > py) and px < (xj - xi) * (py - yi) / ((yj - yi) or 1e-9) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+#  images
+# ──────────────────────────────────────────────────────────────────────────────
+def pil_to_surface(im):
+    """PIL RGBA -> (cairo ImageSurface, backing bytes). Cairo wants premultiplied BGRA."""
+    im = im.convert("RGBa")
+    r, g, b, a = im.split()
+    data = bytearray(Image.merge("RGBA", (b, g, r, a)).tobytes())
+    w, h = im.size
+    return cairo.ImageSurface.create_for_data(data, cairo.FORMAT_ARGB32, w, h, w * 4), data
+
+
+def rounded(im, radius):
+    """Round the corners (anti-aliased) and add a transparent padding border."""
+    im = im.convert("RGBA")
+    w, h = im.size
+    mask = Image.new("L", (w * 3, h * 3), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, w * 3 - 1, h * 3 - 1], radius=radius * 3, fill=255)
+    mask = mask.resize((w, h), Image.LANCZOS)
+    im.putalpha(mask)
+    out = Image.new("RGBA", (w + 2 * PAD, h + 2 * PAD), (0, 0, 0, 0))
+    out.paste(im, (PAD, PAD))
+    return out
+
+
+class Entry:
+    def __init__(self, win, title, image, minimized=False):
+        self.win = win
+        self.title = title
+        self.minimized = minimized
+        image = image.convert("RGBA")
+        image.thumbnail(MAX_THUMB, Image.BILINEAR)
+        tw, th = image.size
+        aspect = tw / max(1, th)
+        self.pw = min(1.0, 0.66 * aspect)
+        self.ph = self.pw / aspect
+        self.img = rounded(image, 10)
+
+
+def placeholder(title, size=(640, 400), icon=None):
+    im = Image.new("RGBA", size, (38, 41, 48, 255))
+    d = ImageDraw.Draw(im)
+    d.rectangle([0, 0, size[0], 34], fill=(30, 32, 38, 255))
+    if icon is not None:
+        icon = icon.convert("RGBA").resize((96, 96), Image.LANCZOS)
+        im.alpha_composite(icon, ((size[0] - 96) // 2, (size[1] - 96) // 2))
+    return im
+
+
+def demo_entries():
+    """Synthetic windows so the look can be rendered without a desktop."""
+    def win(c1, c2, title, lines):
+        im = Image.new("RGBA", (800, 500), c1)
+        d = ImageDraw.Draw(im)
+        for y in range(500):
+            t = y / 500
+            d.line([(0, y), (800, y)], fill=tuple(int(c1[i] * (1 - t) + c2[i] * t) for i in range(3)) + (255,))
+        d.rectangle([0, 0, 800, 36], fill=(24, 25, 30, 255))
+        for i in range(lines):
+            d.rectangle([30, 70 + i * 34, 30 + 120 + (i * 53) % 440, 86 + i * 34], fill=(255, 255, 255, 70))
+        return Entry(None, title, im)
+    return [
+        win((236, 120, 90), (250, 190, 90), "Sunrise small - Paint", 4),
+        win((20, 24, 32), (36, 40, 52), "Terminal", 9),
+        win((250, 250, 252), (232, 236, 244), "Documentation - Firefox", 7),
+        win((28, 30, 36), (56, 60, 72), "Settings", 6),
+        win((70, 40, 110), (190, 70, 120), "Music", 5),
+        win((30, 90, 70), (120, 190, 140), "Files", 8),
+        win((60, 70, 160), (130, 150, 230), "Calendar", 6),
+    ]
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+#  rendering (pure cairo; used by the overlay and by --snapshot)
+# ──────────────────────────────────────────────────────────────────────────────
+def warp(entry, pts, f):
+    xs, ys = [p[0] * f for p in pts], [p[1] * f for p in pts]
+    bx, by = int(math.floor(min(xs))) - 3, int(math.floor(min(ys))) - 3
+    w, h = int(math.ceil(max(xs))) + 3 - bx, int(math.ceil(max(ys))) + 3 - by
+    if w <= 4 or h <= 4 or w > 4096 or h > 4096:
+        return None
+    dst = [(x - bx, y - by) for x, y in zip(xs, ys)]
+    iw, ih = entry.img.size
+    src = [(PAD, PAD), (iw - PAD, PAD), (iw - PAD, ih - PAD), (PAD, ih - PAD)]
+    co = perspective_coeffs(dst, src)
+    if co is None:
+        return None
+    out = entry.img.transform((w, h), Image.PERSPECTIVE, co, Image.BILINEAR)
+    surf, data = pil_to_surface(out)
+    return surf, data, bx / f, by / f
+
+
+def quad_path(ctx, pts):
+    ctx.move_to(*pts[0])
+    for p in pts[1:]:
+        ctx.line_to(*p)
+    ctx.close_path()
+
+
+def render(ctx, W, H, entries, cur, backdrop=None, fade=1.0, fast=False):
+    """Draw the whole switcher. Returns {index: quad} for hit-testing."""
+    if backdrop is not None:
+        ctx.set_source_surface(backdrop, 0, 0)
+        ctx.paint_with_alpha(fade)
+    else:
+        ctx.set_source_rgba(0.08, 0.09, 0.12, 0.85 * fade)
+        ctx.paint()
+
+    f = 0.6 if fast else 1.0
+    quads = {}
+    for i in sorted(range(len(entries)), key=lambda n: -(n - cur)):
+        k = i - cur
+        a = alpha_for(k) * fade
+        if a <= 0.01:
+            continue
+        e = entries[i]
+        pts = place(k, e.pw, e.ph, W, H)
+        quads[i] = pts
+
+        # soft drop shadow: a few offset, growing, translucent copies of the outline
+        for grow, alpha in ((16, 0.05), (10, 0.07), (5, 0.10)):
+            ctx.save()
+            ctx.translate(grow * 0.35, grow * 0.9)
+            quad_path(ctx, pts)
+            ctx.set_source_rgba(0, 0, 0, alpha * a)
+            ctx.set_line_width(grow)
+            ctx.set_line_join(cairo.LINE_JOIN_ROUND)
+            ctx.stroke_preserve()
+            ctx.fill()
+            ctx.restore()
+
+        res = warp(e, pts, f)
+        if res:
+            surf, data, ox, oy = res
+            ctx.save()
+            ctx.translate(ox, oy)
+            ctx.scale(1 / f, 1 / f)
+            ctx.set_source_surface(surf, 0, 0)
+            ctx.paint_with_alpha(a)
+            ctx.restore()
+
+        # panels further back are slightly dimmed (depth cue)
+        if k > 0:
+            quad_path(ctx, pts)
+            ctx.set_source_rgba(0, 0, 0, min(0.42, 0.075 * k) * a)
+            ctx.fill()
+
+    # highlight + title for the panel closest to the front
+    sel = min(range(len(entries)), key=lambda n: abs(n - cur)) if entries else None
+    if sel is not None and sel in quads:
+        k = abs(sel - cur)
+        ha = max(0.0, 1.0 - k / 0.6) * fade
+        pts = quads[sel]
+        if ha > 0.01:
+            ctx.set_line_join(cairo.LINE_JOIN_ROUND)
+            quad_path(ctx, pts)
+            ctx.set_source_rgba(*CYAN, 0.22 * ha)
+            ctx.set_line_width(9)
+            ctx.stroke()
+            quad_path(ctx, pts)
+            ctx.set_source_rgba(*CYAN, ha)
+            ctx.set_line_width(2.6)
+            ctx.stroke()
+
+            title = entries[sel].title
+            if len(title) > 70:
+                title = title[:67] + "..."
+            ctx.select_font_face("Noto Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+            ctx.set_font_size(max(14, W * 0.0105))
+            ext = ctx.text_extents(title)
+            tx = (pts[2][0] + pts[3][0]) / 2 - ext.width / 2 - ext.x_bearing
+            ty = max(pts[2][1], pts[3][1]) + max(34, H * 0.04)
+            ctx.set_source_rgba(0, 0, 0, 0.5 * ha)
+            ctx.move_to(tx + 1, ty + 1)
+            ctx.show_text(title)
+            ctx.set_source_rgba(1, 1, 1, ha)
+            ctx.move_to(tx, ty)
+            ctx.show_text(title)
+    return quads
+
+
+def make_backdrop(W, H, shot=None):
+    """Blurred + darkened version of the current screen (or a plain dark card)."""
+    if shot is None:
+        base = Image.new("RGB", (W, H), (24, 26, 34))
+    else:
+        small = shot.convert("RGB").resize((max(1, W // 6), max(1, H // 6)), Image.BILINEAR)
+        small = small.filter(ImageFilter.GaussianBlur(3))
+        base = small.resize((W, H), Image.BILINEAR)
+    dark = Image.new("RGB", (W, H), (10, 12, 18))
+    out = Image.blend(base, dark, 0.52)
+    surf, data = pil_to_surface(out.convert("RGBA"))
+    return surf, data
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+#  desktop integration (Wnck windows, screenshots, activation)
+# ──────────────────────────────────────────────────────────────────────────────
+def grab_window(xid):
+    """Live picture of a window, or None (minimized / unmapped / protected)."""
+    try:
+        disp = Gdk.Display.get_default()
+        gw = GdkX11.X11Window.foreign_new_for_display(disp, xid)
+        if gw is None:
+            return None
+        w, h = gw.get_width(), gw.get_height()
+        if w < 8 or h < 8:
+            return None
+        pb = Gdk.pixbuf_get_from_window(gw, 0, 0, w, h)
+        if pb is None:
+            return None
+        mode = "RGBA" if pb.get_has_alpha() else "RGB"
+        return Image.frombytes(mode, (w, h), pb.get_pixels(), "raw", mode, pb.get_rowstride()).convert("RGBA")
+    except Exception:
+        return None
+
+
+def pixbuf_to_pil(pb):
+    try:
+        mode = "RGBA" if pb.get_has_alpha() else "RGB"
+        return Image.frombytes(mode, (pb.get_width(), pb.get_height()), pb.get_pixels(), "raw", mode,
+                               pb.get_rowstride()).convert("RGBA")
+    except Exception:
+        return None
+
+
+def screen_shot(x, y, w, h):
+    try:
+        root = Gdk.get_default_root_window()
+        pb = Gdk.pixbuf_get_from_window(root, x, y, w, h)
+        return pixbuf_to_pil(pb) if pb else None
+    except Exception:
+        return None
+
+
+class Desktop:
+    """Window list in most-recently-used order, via libwnck."""
+
+    def __init__(self):
+        gi.require_version("Wnck", "3.0")
+        from gi.repository import Wnck
+        self.Wnck = Wnck
+        self.screen = Wnck.Screen.get_default()
+        self.screen.force_update()
+        self.mru = []
+        act = self.screen.get_active_window()
+        if act:
+            self.mru.append(act.get_xid())
+        self.screen.connect("active-window-changed", self._on_active)
+
+    def _on_active(self, screen, prev):
+        w = screen.get_active_window()
+        if w is None:
+            return
+        xid = w.get_xid()
+        if xid in self.mru:
+            self.mru.remove(xid)
+        self.mru.insert(0, xid)
+        del self.mru[64:]
+
+    def windows(self):
+        W = self.Wnck
+        ws = self.screen.get_active_workspace()
+        out = []
+        for w in self.screen.get_windows():
+            if w.get_window_type() not in (W.WindowType.NORMAL, W.WindowType.DIALOG):
+                continue
+            if w.is_skip_tasklist():
+                continue
+            if ws is not None and not w.is_on_workspace(ws) and not w.is_pinned():
+                continue
+            out.append(w)
+
+        def key(w):
+            xid = w.get_xid()
+            return self.mru.index(xid) if xid in self.mru else len(self.mru) + 1
+        out.sort(key=key)
+        return out
+
+    def entries(self):
+        res = []
+        for w in self.windows():
+            title = w.get_name() or w.get_class_group_name() or ""
+            img = None if w.is_minimized() else grab_window(w.get_xid())
+            minimized = img is None
+            if img is None:
+                icon = w.get_icon()
+                img = placeholder(title, icon=pixbuf_to_pil(icon) if icon else None)
+            res.append(Entry(w, title, img, minimized))
+        return res
+
+    @staticmethod
+    def activate(win, ts):
+        try:
+            if win.is_minimized():
+                win.unminimize(ts)
+            win.activate(ts)
+        except Exception:
+            pass
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+#  the overlay
+# ──────────────────────────────────────────────────────────────────────────────
+ALT_KEYS = {Gdk.KEY_Alt_L, Gdk.KEY_Alt_R, Gdk.KEY_Meta_L, Gdk.KEY_Meta_R}
+
+
+class Overlay(Gtk.Window):
+    def __init__(self, desktop, entries, start, geo):
+        super().__init__(type=Gtk.WindowType.POPUP)
+        self.desktop, self.entries = desktop, entries
+        self.cur, self.target = 0.0, start
+        self.fade, self.done = 0.0, False
+        self.last_input = time.time()
+        self.quads = {}
+        self.geo = geo
+
+        self.set_app_paintable(True)
+        vis = self.get_screen().get_rgba_visual()
+        if vis:
+            self.set_visual(vis)
+        self.add_events(Gdk.EventMask.KEY_PRESS_MASK | Gdk.EventMask.KEY_RELEASE_MASK |
+                        Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.connect("draw", self.on_draw)
+        self.connect("key-press-event", self.on_key_press)
+        self.connect("key-release-event", self.on_key_release)
+        self.connect("button-press-event", self.on_click)
+        self.move(geo.x, geo.y)
+        self.set_default_size(geo.width, geo.height)
+        self.resize(geo.width, geo.height)
+
+        shot = screen_shot(geo.x, geo.y, geo.width, geo.height)
+        self.backdrop, self._bd = make_backdrop(geo.width, geo.height, shot)
+        self.show_all()
+        GLib.timeout_add(16, self.tick)
+        self.try_grab(10)
+
+    # keyboard / pointer grab (Alt is still held down, so release events reach us)
+    def try_grab(self, tries):
+        gw = self.get_window()
+        seat = Gdk.Display.get_default().get_default_seat()
+        if gw is not None and seat.grab(gw, Gdk.SeatCapabilities.ALL, True, None, None, None) == Gdk.GrabStatus.SUCCESS:
+            _, _, _, mask = gw.get_device_position(seat.get_pointer())
+            if not (mask & Gdk.ModifierType.MOD1_MASK):      # Alt already released: quick tap
+                self.commit()
+            return False
+        if tries > 0:
+            GLib.timeout_add(25, self.try_grab, tries - 1)
+        else:
+            self.commit()                                     # could not grab: just switch
+        return False
+
+    def step(self, d):
+        self.last_input = time.time()
+        self.target = (self.target + d) % len(self.entries)
+
+    def tick(self):
+        if self.done:
+            return False
+        try:
+            return self._tick()
+        except Exception:                      # never leave the keyboard grabbed after an error
+            self.close_overlay()
+            return False
+
+    def _tick(self):
+        if time.time() - self.last_input > 20:  # safety: forgotten / stuck overlay
+            self.close_overlay()
+            return False
+        self.fade = min(1.0, self.fade + 0.14)
+        diff = self.target - self.cur
+        # wrapping around: jump instead of spinning through the whole stack
+        if abs(diff) > len(self.entries) / 2.0 and len(self.entries) > 2:
+            self.cur += math.copysign(len(self.entries), -diff)
+            diff = self.target - self.cur
+        self.cur += diff * 0.30
+        if abs(self.target - self.cur) < 0.004:
+            self.cur = float(self.target)
+        self.queue_draw()
+        return True
+
+    def on_draw(self, widget, ctx):
+        try:
+            return self._draw(ctx)
+        except Exception:
+            GLib.idle_add(self.close_overlay)
+            return False
+
+    def _draw(self, ctx):
+        ctx.set_operator(cairo.OPERATOR_SOURCE)
+        ctx.set_source_rgba(0, 0, 0, 0)
+        ctx.paint()
+        ctx.set_operator(cairo.OPERATOR_OVER)
+        moving = abs(self.target - self.cur) > 0.004 or self.fade < 1.0
+        self.quads = render(ctx, self.geo.width, self.geo.height, self.entries, self.cur,
+                            self.backdrop, self.fade, fast=moving)
+        return False
+
+    def on_key_press(self, widget, ev):
+        self.last_input = time.time()
+        k = ev.keyval
+        if k == Gdk.KEY_Tab:
+            self.step(-1 if ev.state & Gdk.ModifierType.SHIFT_MASK else 1)
+        elif k in (Gdk.KEY_ISO_Left_Tab, Gdk.KEY_Left, Gdk.KEY_Up):
+            self.step(-1)
+        elif k in (Gdk.KEY_Right, Gdk.KEY_Down):
+            self.step(1)
+        elif k == Gdk.KEY_Escape:
+            self.close_overlay()
+        elif k in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
+            self.commit()
+        return True
+
+    def on_key_release(self, widget, ev):
+        if ev.keyval in ALT_KEYS:
+            self.commit()
+        return True
+
+    def on_click(self, widget, ev):
+        for i in sorted(self.quads, key=lambda n: abs(n - self.cur)):
+            if in_poly(ev.x, ev.y, self.quads[i]):
+                self.target = i
+                self.commit()
+                return True
+        self.close_overlay()
+        return True
+
+    def commit(self):
+        if self.done:
+            return
+        ts = GdkX11.x11_get_server_time(self.get_window()) if self.get_window() else 0
+        win = self.entries[int(self.target) % len(self.entries)].win
+        self.close_overlay()
+        if win is not None:
+            self.desktop.activate(win, ts)
+
+    def close_overlay(self):
+        if self.done:
+            return
+        self.done = True
+        try:
+            Gdk.Display.get_default().get_default_seat().ungrab()
+        except Exception:
+            pass
+        self.destroy()
+        Switcher.instance.overlay = None
+
+
+class Switcher:
+    instance = None
+
+    def __init__(self):
+        Switcher.instance = self
+        self.desktop = Desktop()
+        self.overlay = None
+
+    def trigger(self, reverse=False):
+        if self.overlay is not None and not self.overlay.done:
+            self.overlay.step(-1 if reverse else 1)
+            return
+        entries = self.desktop.entries()
+        if len(entries) < 2:
+            return
+        display = Gdk.Display.get_default()
+        _, px, py = display.get_default_seat().get_pointer().get_position()
+        geo = display.get_monitor_at_point(px, py).get_geometry()
+        start = len(entries) - 1 if reverse else 1
+        self.overlay = Overlay(self.desktop, entries, start, geo)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+#  entry points
+# ──────────────────────────────────────────────────────────────────────────────
+def pid_file():
+    return os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "sakura-switcher.pid")
+
+
+def run_daemon():
+    pf = pid_file()
+    try:
+        old = int(open(pf).read().strip())
+        os.kill(old, 0)
+        print("sakura-switcher is already running (pid %d)" % old)
+        return 0
+    except (OSError, ValueError):
+        pass
+    with open(pf, "w") as fh:
+        fh.write(str(os.getpid()))
+    sw = Switcher()
+    GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR1, lambda: (sw.trigger(False), True)[1])
+    GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR2, lambda: (sw.trigger(True), True)[1])
+    GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])
+    try:
+        Gtk.main()
+    finally:
+        try:
+            os.remove(pf)
+        except OSError:
+            pass
+    return 0
+
+
+def run_snapshot(path, demo, sel, size):
+    W, H = size
+    if demo:
+        entries = demo_entries()
+    else:
+        entries = Desktop().entries()
+    if not entries:
+        print("no windows to show", file=sys.stderr)
+        return 1
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
+    ctx = cairo.Context(surf)
+    shot = None if demo else screen_shot(0, 0, W, H)
+    bd, _keep = make_backdrop(W, H, shot)
+    render(ctx, W, H, entries, float(sel), bd, 1.0)
+    surf.write_to_png(path)
+    print("wrote", path)
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Sakura Switcher (3D Alt-Tab)")
+    ap.add_argument("--daemon", action="store_true")
+    ap.add_argument("--snapshot", metavar="PNG")
+    ap.add_argument("--demo", action="store_true", help="use synthetic windows (with --snapshot)")
+    ap.add_argument("--sel", type=float, default=0.0)
+    ap.add_argument("--size", default="1920x1080")
+    a = ap.parse_args()
+    if a.snapshot:
+        w, h = (int(v) for v in a.size.lower().split("x"))
+        return run_snapshot(a.snapshot, a.demo, a.sel, (w, h))
+    if a.daemon:
+        return run_daemon()
+    ap.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
