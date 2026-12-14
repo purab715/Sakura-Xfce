@@ -6,6 +6,7 @@ local SCALE = dofile(HOME .. "/.config/conky/sakura/scale.lua")
 local P     = dofile(HOME .. "/.config/conky/sakura/pixel.lua")
 
 local CARD = true          -- set to false for bare pixels without the frosted card
+local ZOOM = 1.0           -- size of the whole stats widget (0.8 = 20% smaller, 1.2 = 20% bigger)
 
 -- battery (laptops only)
 local BAT
@@ -27,26 +28,28 @@ function conky_draw_stats()
   local cr, cs = P.begin()
   if not cr then return end
 
-  local uN = math.max(2, math.floor(5 * SCALE + 0.5))   -- pixel size of the big numbers (7x12)
-  local uL = math.max(2, math.floor(5 * SCALE + 0.5))   -- pixel size of labels (5 rows)
-  local uB = math.max(2, math.floor(6 * SCALE + 0.5))   -- pixel size of the bars
-  local BAR_COLS = 18
-  local rowH   = 12 * uN
+  local S  = SCALE * ZOOM
+  local uN = 2.8 * S                                    -- pixel size of the big numbers (10 x 16)
+  local uL = 2.6 * S                                    -- pixel size of the labels (7 rows)
+  local uB = 3.6 * S                                    -- pixel size of the bars
+  local BAR_COLS = 20
+  local rowH   = P.BIG_H * uN
   local rowGap = 4 * uN
-  local xBar   = 31 * uL                                -- bar starts after the label column (fits "MONTH")
+  local labelH = P.SMALL_H * uL
+  local xBar   = 41 * uL                                -- bar starts after the label column (fits "MONTH")
   local xNum   = xBar + BAR_COLS * uB + 4 * uB
   local nrows  = BAT and 3 or 2
 
   -- layout: content size -> card size -> origin (card sits in the bottom-right of the window)
-  local pad      = math.floor(26 * SCALE + 0.5)
-  local contentW = xNum + P.number_width("100", uN, 1) + 7 * uL
-  local contentH = nrows * (rowH + rowGap) + uN + 13 * uL
+  local pad      = 18 * S
+  local contentW = xNum + P.number_width("100", uN, 1) + 18 * uL
+  local contentH = nrows * (rowH + rowGap) + uN + 11 * uL + labelH
   local cardW, cardH = contentW + 2 * pad, contentH + 2 * pad
   local ox = conky_window.width  - cardW
   local oy = conky_window.height - cardH
 
   if CARD then
-    local r = math.floor(22 * SCALE + 0.5)
+    local r = 16 * S
     cairo_set_source_rgba(cr, 1, 1, 1, 0.66)
     P.rrect(cr, ox, oy, cardW, cardH, r)
     cairo_fill(cr)
@@ -62,12 +65,11 @@ function conky_draw_stats()
     local y = (i - 1) * (rowH + rowGap)
     local bad = low_is_bad and (pct <= 15) or (not low_is_bad and pct >= 85)
     local alert = bad and P.PINK or color
-    P.text(cr, label, 0, y + (rowH - 5 * uL) / 2, uL, P.SLATE, 1.0)
+    P.text(cr, label, 0, y + (rowH - labelH) / 2, uL, P.SLATE, 1.0)
     P.bar(cr, xBar, y + (rowH - 3 * uB) / 2 - uB / 2, BAR_COLS, 3, uB, pct / 100, alert)
-    local s = string.format("%d", math.min(pct, 100))
-    local x = P.number(cr, s, xNum, y, uN, P.NAVY, 1.0, 1)
-    P.text(cr, "%", x + uN, y + rowH - 5 * uL, uL, P.SLATE, 1.0)
-    if extra then P.text(cr, extra, x + uN + 8 * uL, y + rowH - 5 * uL, uL, P.PINK, 1.0) end
+    local x = P.number(cr, string.format("%d", math.min(pct, 100)), xNum, y, uN, P.NAVY, 1.0, 1)
+    P.text(cr, "%", x + uN, y + rowH - labelH, uL, P.SLATE, 1.0)
+    if extra then P.text(cr, extra, x + uN + 10 * uL, y + rowH - labelH, uL, P.PINK, 1.0) end
   end
 
   local row = 1
@@ -87,12 +89,12 @@ function conky_draw_stats()
   local y = (row - 1) * (rowH + rowGap) + uN
   local function small(label, pct, yy, color)
     P.text(cr, label, 0, yy, uL, P.SLATE, 1.0)
-    P.bar(cr, xBar, yy, BAR_COLS, 1, uB, pct / 100, color)
+    P.bar(cr, xBar, yy + (labelH - uB) / 2, BAR_COLS, 1, uB, pct / 100, color)
     local x = P.text(cr, string.format("%d", pct), xNum, yy, uL, color, 1.0)
     P.text(cr, "%", x, yy, uL, P.SLATE, 1.0)
   end
   small("YEAR",  year_pct,  y, P.PINK)
-  small("MONTH", month_pct, y + 8 * uL, P.SLATE)
+  small("MONTH", month_pct, y + 11 * uL, P.SLATE)
 
   P.finish(cr, cs)
 end

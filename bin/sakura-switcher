@@ -31,9 +31,9 @@ import cairo  # noqa: E402
 from PIL import Image, ImageDraw, ImageFilter  # noqa: E402
 
 CYAN = (0.298, 0.761, 1.0)
-PAD = 3                      # transparent border around thumbnails (soft anti-aliased edges)
-MAX_THUMB = (760, 480)       # thumbnails are downscaled to this before warping (speed)
+MAX_THUMB = (640, 400)       # thumbnails are downscaled to this once, when the switcher opens
 MAX_FAN = 6.5                # panels further back than this are not drawn
+ANIM_SECONDS = 0.17          # length of one step of the animation
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -47,7 +47,7 @@ class Look:
     yaw = math.radians(-12)  # rotation about the vertical axis (right edge closer)
     dist = 3.4               # camera distance (smaller = stronger perspective)
     cx, cy = 0.60, 0.53      # screen position of the front panel centre (fractions)
-    unit = 0.43              # pixels per world unit at z=0, as a fraction of screen width
+    unit = 0.40              # pixels per world unit at z=0, as a fraction of screen width
 
 
 LOOK = Look()
@@ -82,18 +82,21 @@ def perspective_coeffs(dst, src):
     return solve8(A, B)
 
 
+def proj(k, lx, ly, W, H):
+    """Project a point (lx, ly) on the panel that is k steps behind the front to the screen."""
+    cs, sn = math.cos(LOOK.yaw), math.sin(LOOK.yaw)
+    x = -LOOK.dx * k + lx * cs
+    y = LOOK.dy * k + ly
+    z = LOOK.dz * k + lx * sn
+    s = LOOK.dist / max(0.2, LOOK.dist + z)
+    unit = LOOK.unit * W
+    return LOOK.cx * W + x * unit * s, LOOK.cy * H - y * unit * s
+
+
 def place(k, pw, ph, W, H):
     """Screen-space corners (TL, TR, BR, BL) of the panel that is k steps behind the front."""
-    cs, sn = math.cos(LOOK.yaw), math.sin(LOOK.yaw)
-    unit = LOOK.unit * W
-    pts = []
-    for lx, ly in ((-pw / 2, ph / 2), (pw / 2, ph / 2), (pw / 2, -ph / 2), (-pw / 2, -ph / 2)):
-        x = -LOOK.dx * k + lx * cs
-        y = LOOK.dy * k + ly
-        z = LOOK.dz * k + lx * sn
-        s = LOOK.dist / max(0.2, LOOK.dist + z)
-        pts.append((LOOK.cx * W + x * unit * s, LOOK.cy * H - y * unit * s))
-    return pts
+    hw, hh = pw / 2, ph / 2
+    return [proj(k, -hw, hh, W, H), proj(k, hw, hh, W, H), proj(k, hw, -hh, W, H), proj(k, -hw, -hh, W, H)]
 
 
 def alpha_for(k):
@@ -117,28 +120,49 @@ def in_poly(px, py, pts):
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-#  images
+#  images (converted to cairo surfaces ONCE; every frame is then drawn with cairo only)
 # ──────────────────────────────────────────────────────────────────────────────
-def pil_to_surface(im):
-    """PIL RGBA -> (cairo ImageSurface, backing bytes). Cairo wants premultiplied BGRA."""
-    im = im.convert("RGBa")
-    r, g, b, a = im.split()
-    data = bytearray(Image.merge("RGBA", (b, g, r, a)).tobytes())
+def pil_to_surface(im, opaque=False):
+    """PIL image -> (cairo ImageSurface, backing bytes). Cairo wants premultiplied BGRA."""
+    im = im.convert("RGBA")
+    if opaque:
+        r, g, b, _ = im.split()
+        data = bytearray(Image.merge("RGBA", (b, g, r, Image.new("L", im.size, 255))).tobytes())
+        fmt = cairo.FORMAT_RGB24
+    else:
+        im = im.convert("RGBa")
+        r, g, b, a = im.split()
+        data = bytearray(Image.merge("RGBA", (b, g, r, a)).tobytes())
+        fmt = cairo.FORMAT_ARGB32
     w, h = im.size
-    return cairo.ImageSurface.create_for_data(data, cairo.FORMAT_ARGB32, w, h, w * 4), data
+    return cairo.ImageSurface.create_for_data(data, fmt, w, h, w * 4), data
+
+
+_MASKS = {}
 
 
 def rounded(im, radius):
-    """Round the corners (anti-aliased) and add a transparent padding border."""
+    """Round the corners (anti-aliased, mask cached per size)."""
     im = im.convert("RGBA")
     w, h = im.size
-    mask = Image.new("L", (w * 3, h * 3), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, w * 3 - 1, h * 3 - 1], radius=radius * 3, fill=255)
-    mask = mask.resize((w, h), Image.LANCZOS)
+    key = (w, h, radius)
+    mask = _MASKS.get(key)
+    if mask is None:
+        big = Image.new("L", (w * 2, h * 2), 0)
+        ImageDraw.Draw(big).rounded_rectangle([0, 0, w * 2 - 1, h * 2 - 1], radius=radius * 2, fill=255)
+        mask = _MASKS[key] = big.resize((w, h), Image.BOX)
     im.putalpha(mask)
-    out = Image.new("RGBA", (w + 2 * PAD, h + 2 * PAD), (0, 0, 0, 0))
-    out.paste(im, (PAD, PAD))
-    return out
+    return im
+
+
+def fit(image):
+    """Fast downscale to the thumbnail size."""
+    w, h = image.size
+    f = max(1, min(w // MAX_THUMB[0], h // MAX_THUMB[1]))
+    if f > 1:
+        image = image.reduce(f)
+    image.thumbnail(MAX_THUMB, Image.BILINEAR)
+    return image
 
 
 class Entry:
@@ -146,13 +170,24 @@ class Entry:
         self.win = win
         self.title = title
         self.minimized = minimized
-        image = image.convert("RGBA")
-        image.thumbnail(MAX_THUMB, Image.BILINEAR)
+        image = fit(image.convert("RGBA"))
         tw, th = image.size
         aspect = tw / max(1, th)
         self.pw = min(1.0, 0.66 * aspect)
         self.ph = self.pw / aspect
-        self.img = rounded(image, 10)
+        self.pil = rounded(image, 9)
+        self.surf, self._data = pil_to_surface(self.pil)
+        self._half = None
+
+    def source_for(self, screen_w):
+        """Pick the full or the half-size picture so far-away panels aren't aliased."""
+        if screen_w < 0.55 * self.surf.get_width():
+            if self._half is None:
+                w, h = self.pil.size
+                small = self.pil.resize((max(1, w // 2), max(1, h // 2)), Image.BILINEAR)
+                self._half = pil_to_surface(small)
+            return self._half[0]
+        return self.surf
 
 
 def placeholder(title, size=(640, 400), icon=None):
@@ -191,23 +226,6 @@ def demo_entries():
 # ──────────────────────────────────────────────────────────────────────────────
 #  rendering (pure cairo; used by the overlay and by --snapshot)
 # ──────────────────────────────────────────────────────────────────────────────
-def warp(entry, pts, f):
-    xs, ys = [p[0] * f for p in pts], [p[1] * f for p in pts]
-    bx, by = int(math.floor(min(xs))) - 3, int(math.floor(min(ys))) - 3
-    w, h = int(math.ceil(max(xs))) + 3 - bx, int(math.ceil(max(ys))) + 3 - by
-    if w <= 4 or h <= 4 or w > 4096 or h > 4096:
-        return None
-    dst = [(x - bx, y - by) for x, y in zip(xs, ys)]
-    iw, ih = entry.img.size
-    src = [(PAD, PAD), (iw - PAD, PAD), (iw - PAD, ih - PAD), (PAD, ih - PAD)]
-    co = perspective_coeffs(dst, src)
-    if co is None:
-        return None
-    out = entry.img.transform((w, h), Image.PERSPECTIVE, co, Image.BILINEAR)
-    surf, data = pil_to_surface(out)
-    return surf, data, bx / f, by / f
-
-
 def quad_path(ctx, pts):
     ctx.move_to(*pts[0])
     for p in pts[1:]:
@@ -215,59 +233,120 @@ def quad_path(ctx, pts):
     ctx.close_path()
 
 
+def draw_panel(ctx, e, k, W, H, alpha, fast):
+    """Draw one window as a perspective-correct stack of thin vertical strips.
+
+    The panel is cut into slices in 3D space; each slice is a parallelogram on screen, so a plain
+    affine transform (which cairo/pixman does very fast) is exact for it. No per-pixel python/PIL work.
+
+    fast=True (while animating): nearest-neighbour sampling + pixel-aligned clips, which hits pixman's
+    fastest paths (several times cheaper). The settled frame is drawn once with smooth sampling.
+    """
+    hw, hh = e.pw / 2, e.ph / 2
+    pts = place(k, e.pw, e.ph, W, H)
+    width_px = max(abs(pts[1][0] - pts[0][0]), abs(pts[2][0] - pts[3][0]))
+    n = max(3, min(7 if fast else 14, int(width_px / (70 if fast else 45))))
+    surf = e.source_for(width_px)
+    iw, ih = surf.get_width(), surf.get_height()
+    sw = iw / n
+
+    grouped = alpha < 0.995 and not fast          # (fast mode: a faint seam while fading is invisible)
+    if grouped:                                   # overlapping slice edges must not double-blend
+        ctx.push_group()
+    prev_t, prev_b = pts[0], pts[3]
+    for j in range(1, n + 1):
+        lx = -hw + e.pw * j / n
+        t1, b1 = proj(k, lx, hh, W, H), proj(k, lx, -hh, W, H)
+        ctx.save()
+        if fast:
+            x0, x1 = math.floor(prev_t[0]), math.ceil(t1[0] + 0.8)
+            y0 = math.floor(min(prev_t[1], t1[1]))
+            y1 = math.ceil(max(prev_b[1], b1[1]))
+            ctx.rectangle(x0, y0, x1 - x0, y1 - y0)
+        else:
+            ctx.move_to(prev_t[0], prev_t[1])
+            ctx.line_to(t1[0] + 0.8, t1[1])
+            ctx.line_to(b1[0] + 0.8, b1[1])
+            ctx.line_to(prev_b[0], prev_b[1])
+            ctx.close_path()
+        ctx.clip()
+        xx, yx = (t1[0] - prev_t[0]) / sw, (t1[1] - prev_t[1]) / sw
+        xy, yy = (prev_b[0] - prev_t[0]) / ih, (prev_b[1] - prev_t[1]) / ih
+        su0 = (j - 1) * sw
+        ctx.transform(cairo.Matrix(xx, yx, xy, yy, prev_t[0] - su0 * xx, prev_t[1] - su0 * yx))
+        ctx.set_source_surface(surf, 0, 0)
+        pat = ctx.get_source()
+        if fast:
+            pat.set_filter(cairo.FILTER_FAST)
+            if alpha < 0.995:
+                ctx.paint_with_alpha(alpha)
+            else:
+                ctx.paint()
+        else:
+            pat.set_filter(cairo.FILTER_BILINEAR)
+            pat.set_extend(cairo.EXTEND_PAD)
+            ctx.paint()
+        ctx.restore()
+        prev_t, prev_b = t1, b1
+    if grouped:
+        ctx.pop_group_to_source()
+        ctx.paint_with_alpha(alpha)
+    return pts
+
+
 def render(ctx, W, H, entries, cur, backdrop=None, fade=1.0, fast=False):
     """Draw the whole switcher. Returns {index: quad} for hit-testing."""
     if backdrop is not None:
         ctx.set_source_surface(backdrop, 0, 0)
-        ctx.paint_with_alpha(fade)
+        ctx.paint()
     else:
-        ctx.set_source_rgba(0.08, 0.09, 0.12, 0.85 * fade)
+        ctx.set_source_rgb(0.08, 0.09, 0.12)
         ctx.paint()
 
-    f = 0.6 if fast else 1.0
+    n = len(entries)
+    ks = {}
+    for i in range(n):
+        k = (i - cur) % n
+        if k > n - 1:
+            k -= n                              # recently passed windows slide out toward the viewer
+        ks[i] = k
+
     quads = {}
-    for i in sorted(range(len(entries)), key=lambda n: -(n - cur)):
-        k = i - cur
+    for i in sorted(ks, key=lambda m: -ks[m]):   # farthest first
+        k = ks[i]
         a = alpha_for(k) * fade
-        if a <= 0.01:
+        if a <= 0.01 or k > MAX_FAN or (fast and k > 5):
             continue
         e = entries[i]
         pts = place(k, e.pw, e.ph, W, H)
         quads[i] = pts
 
-        # soft drop shadow: a few offset, growing, translucent copies of the outline
-        for grow, alpha in ((16, 0.05), (10, 0.07), (5, 0.10)):
-            ctx.save()
-            ctx.translate(grow * 0.35, grow * 0.9)
-            quad_path(ctx, pts)
-            ctx.set_source_rgba(0, 0, 0, alpha * a)
-            ctx.set_line_width(grow)
-            ctx.set_line_join(cairo.LINE_JOIN_ROUND)
-            ctx.stroke_preserve()
+        # soft drop shadow (a single offset fill while moving; plus a wide soft edge when settled)
+        ctx.save()
+        ctx.translate(5, 12)
+        quad_path(ctx, pts)
+        ctx.set_source_rgba(0, 0, 0, 0.20 * a)
+        if fast:
             ctx.fill()
-            ctx.restore()
+        else:
+            ctx.fill_preserve()
+            ctx.set_line_width(16)
+            ctx.set_line_join(cairo.LINE_JOIN_ROUND)
+            ctx.set_source_rgba(0, 0, 0, 0.07 * a)
+            ctx.stroke()
+        ctx.restore()
 
-        res = warp(e, pts, f)
-        if res:
-            surf, data, ox, oy = res
-            ctx.save()
-            ctx.translate(ox, oy)
-            ctx.scale(1 / f, 1 / f)
-            ctx.set_source_surface(surf, 0, 0)
-            ctx.paint_with_alpha(a)
-            ctx.restore()
+        draw_panel(ctx, e, k, W, H, a, fast)
 
-        # panels further back are slightly dimmed (depth cue)
-        if k > 0:
+        if k > 0:                                # depth cue: panels further back are dimmer
             quad_path(ctx, pts)
             ctx.set_source_rgba(0, 0, 0, min(0.42, 0.075 * k) * a)
             ctx.fill()
 
     # highlight + title for the panel closest to the front
-    sel = min(range(len(entries)), key=lambda n: abs(n - cur)) if entries else None
+    sel = min(ks, key=lambda m: abs(ks[m])) if ks else None
     if sel is not None and sel in quads:
-        k = abs(sel - cur)
-        ha = max(0.0, 1.0 - k / 0.6) * fade
+        ha = max(0.0, 1.0 - abs(ks[sel]) / 0.6) * fade
         pts = quads[sel]
         if ha > 0.01:
             ctx.set_line_join(cairo.LINE_JOIN_ROUND)
@@ -298,17 +377,16 @@ def render(ctx, W, H, entries, cur, backdrop=None, fade=1.0, fast=False):
 
 
 def make_backdrop(W, H, shot=None):
-    """Blurred + darkened version of the current screen (or a plain dark card)."""
+    """Blurred + darkened version of the current screen, as an OPAQUE surface (cheap to paint)."""
     if shot is None:
         base = Image.new("RGB", (W, H), (24, 26, 34))
     else:
-        small = shot.convert("RGB").resize((max(1, W // 6), max(1, H // 6)), Image.BILINEAR)
-        small = small.filter(ImageFilter.GaussianBlur(3))
+        f = 8
+        small = shot.convert("RGB").reduce(f)
+        small = small.filter(ImageFilter.GaussianBlur(2))
         base = small.resize((W, H), Image.BILINEAR)
-    dark = Image.new("RGB", (W, H), (10, 12, 18))
-    out = Image.blend(base, dark, 0.52)
-    surf, data = pil_to_surface(out.convert("RGBA"))
-    return surf, data
+    out = Image.blend(base, Image.new("RGB", (W, H), (10, 12, 18)), 0.52)
+    return pil_to_surface(out.convert("RGBA"), opaque=True)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -424,19 +502,24 @@ ALT_KEYS = {Gdk.KEY_Alt_L, Gdk.KEY_Alt_R, Gdk.KEY_Meta_L, Gdk.KEY_Meta_R}
 
 
 class Overlay(Gtk.Window):
+    """Fullscreen, OPAQUE popup (a blurred screenshot is its background), so the compositor has nothing
+    to blend. It redraws only while something moves: when settled, it costs no CPU at all."""
+
     def __init__(self, desktop, entries, start, geo):
         super().__init__(type=Gtk.WindowType.POPUP)
         self.desktop, self.entries = desktop, entries
-        self.cur, self.target = 0.0, start
-        self.fade, self.done = 0.0, False
-        self.last_input = time.time()
-        self.quads = {}
         self.geo = geo
+        self.cur, self.target = 0.0, start
+        self.a_from, self.a_to = 0.0, float(start)
+        self.a_t0 = time.monotonic()
+        self.appear = 0.0
+        self.t_open = self.a_t0
+        self.animating = False
+        self.done = False
+        self.quads = {}
+        self.last_input = time.time()
 
         self.set_app_paintable(True)
-        vis = self.get_screen().get_rgba_visual()
-        if vis:
-            self.set_visual(vis)
         self.add_events(Gdk.EventMask.KEY_PRESS_MASK | Gdk.EventMask.KEY_RELEASE_MASK |
                         Gdk.EventMask.BUTTON_PRESS_MASK)
         self.connect("draw", self.on_draw)
@@ -450,10 +533,11 @@ class Overlay(Gtk.Window):
         shot = screen_shot(geo.x, geo.y, geo.width, geo.height)
         self.backdrop, self._bd = make_backdrop(geo.width, geo.height, shot)
         self.show_all()
-        GLib.timeout_add(16, self.tick)
+        self.kick()
         self.try_grab(10)
+        GLib.timeout_add_seconds(2, self.watchdog)
 
-    # keyboard / pointer grab (Alt is still held down, so release events reach us)
+    # ── input grab (Alt is still held down, so its release event reaches us) ──
     def try_grab(self, tries):
         gw = self.get_window()
         seat = Gdk.Display.get_default().get_default_seat()
@@ -468,52 +552,55 @@ class Overlay(Gtk.Window):
             self.commit()                                     # could not grab: just switch
         return False
 
-    def step(self, d):
-        self.last_input = time.time()
-        self.target = (self.target + d) % len(self.entries)
-
-    def tick(self):
+    def watchdog(self):
+        """Safety net: never leave a stuck overlay (and a keyboard grab) behind."""
         if self.done:
             return False
-        try:
-            return self._tick()
-        except Exception:                      # never leave the keyboard grabbed after an error
+        if time.time() - self.last_input > 20:
             self.close_overlay()
             return False
+        return True
 
-    def _tick(self):
-        if time.time() - self.last_input > 20:  # safety: forgotten / stuck overlay
-            self.close_overlay()
+    # ── animation: runs only while something is moving ──
+    def step(self, d):
+        self.last_input = time.time()
+        n = len(self.entries)
+        self.a_from = self.cur
+        self.a_to = round(self.a_to) + d          # keep going from where the last step was heading
+        self.target = int(self.a_to) % n
+        self.a_t0 = time.monotonic()
+        self.kick()
+
+    def kick(self):
+        if not self.animating:
+            self.animating = True
+            self.add_tick_callback(self.on_tick)
+
+    def on_tick(self, widget, clock):
+        if self.done:
+            self.animating = False
             return False
-        self.fade = min(1.0, self.fade + 0.14)
-        diff = self.target - self.cur
-        # wrapping around: jump instead of spinning through the whole stack
-        if abs(diff) > len(self.entries) / 2.0 and len(self.entries) > 2:
-            self.cur += math.copysign(len(self.entries), -diff)
-            diff = self.target - self.cur
-        self.cur += diff * 0.30
-        if abs(self.target - self.cur) < 0.004:
-            self.cur = float(self.target)
+        now = time.monotonic()
+        t = min(1.0, (now - self.a_t0) / ANIM_SECONDS)
+        e = 1 - (1 - t) ** 3                      # ease-out cubic
+        self.cur = self.a_from + (self.a_to - self.a_from) * e
+        self.appear = min(1.0, (now - self.t_open) / 0.14)
         self.queue_draw()
+        if t >= 1.0 and self.appear >= 1.0:
+            self.cur = self.a_to
+            self.animating = False
+            return False                          # settled: stop ticking (0% CPU)
         return True
 
     def on_draw(self, widget, ctx):
         try:
-            return self._draw(ctx)
+            self.quads = render(ctx, self.geo.width, self.geo.height, self.entries, self.cur % len(self.entries),
+                                self.backdrop, self.appear, fast=self.animating)
         except Exception:
             GLib.idle_add(self.close_overlay)
-            return False
-
-    def _draw(self, ctx):
-        ctx.set_operator(cairo.OPERATOR_SOURCE)
-        ctx.set_source_rgba(0, 0, 0, 0)
-        ctx.paint()
-        ctx.set_operator(cairo.OPERATOR_OVER)
-        moving = abs(self.target - self.cur) > 0.004 or self.fade < 1.0
-        self.quads = render(ctx, self.geo.width, self.geo.height, self.entries, self.cur,
-                            self.backdrop, self.fade, fast=moving)
         return False
 
+    # ── keys / mouse ──
     def on_key_press(self, widget, ev):
         self.last_input = time.time()
         k = ev.keyval
@@ -535,7 +622,12 @@ class Overlay(Gtk.Window):
         return True
 
     def on_click(self, widget, ev):
-        for i in sorted(self.quads, key=lambda n: abs(n - self.cur)):
+        n = len(self.entries)
+        c = self.cur % n
+        def kdist(i):
+            k = (i - c) % n
+            return k - n if k > n - 1 else k
+        for i in sorted(self.quads, key=lambda m: abs(kdist(m))):
             if in_poly(ev.x, ev.y, self.quads[i]):
                 self.target = i
                 self.commit()

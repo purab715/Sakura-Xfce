@@ -17,12 +17,12 @@
 | Piece | What it does |
 |---|---|
 | **Wallpaper** | Watercolor sunrise with cherry blossoms (`wallpapers/sakura-sunrise.jpg`) |
-| **Clock** | Dot-matrix **pixel clock at the top left**: big 7×12-pixel digits (no background grid), blinking colon, and the weekday letters, date, month and live temperature underneath, all flush on the same left edge |
-| **Stats** | Pixel-art **CPU / RAM / battery** with large pixel numbers and segmented pixel bars, plus year / month progress, **bottom right** on a soft frosted card so it stays readable over the mountains. Bars turn pink when CPU/RAM is high or the battery is low |
+| **Clock** | High-resolution dot-matrix **pixel clock at the top left**: 10×16-pixel digits drawn from smooth strokes (diagonals and curves, no LED-segment look), blinking colon, and bold 7-row pixel text for the weekday, date, month and live temperature, all flush on one left edge |
+| **Stats** | Compact pixel-art **CPU / RAM / battery** with pixel numbers and segmented bars, plus year / month progress, **bottom right** on a small frosted card so it stays readable over the mountains. Bars turn pink when CPU/RAM is high or the battery is low |
 | **Dock** | [Plank](https://launchpad.net/plank): compact (36px icons), fully transparent background, bounce + zoom on hover, centered at the bottom |
 | **Sidebar** | Auto-hiding panel on the **right edge**: neutral translucent frost with rounded corners (no color tint). Menu, tray, volume, **battery with percentage (always shown)**, clock, session buttons |
-| **Window buttons** | Thin Windows 11 glyphs (menu chevron, minimize, maximize / restore, close) on the right of the title bar. Clean when idle; a **round** highlight appears on hover, red for close |
-| **Alt-Tab** | **3D flip switcher**: live window thumbnails fanned out in perspective over a blurred backdrop, cyan outline and title on the selected window. Hold Alt and tap Tab (Shift+Tab / arrows go back), release Alt to switch, Esc cancels, or click a window |
+| **Window buttons** | Thin Windows 11 glyphs (menu chevron, minimize, maximize / restore, close) on the right of the title bar, with a round highlight on hover (red for close). Apps that draw their own title bar (Settings, Files, Software…) get the **same icons, larger**, via `sakura.css` |
+| **Alt-Tab** | **3D flip switcher**: live window thumbnails fanned out in perspective over a blurred backdrop, cyan outline and title on the selected window. Hold Alt and tap Tab (Shift+Tab / arrows go back), release Alt to switch, Esc cancels, or click a window. Light on the CPU: it only redraws while moving and uses **0% when idle** |
 | **File icons** | [Win11 icon theme](https://github.com/yeyushengfan258/Win11-icon-theme): Windows-style folders, file types and apps (falls back to Papirus for anything missing) |
 | **Terminal** | Xfce Terminal: no menubar or scrollbar, translucent ink-navy background, JetBrains Mono, soft palette, minimal prompt |
 | **File manager** | Thunar: no menubar or status bar, sidebar + path buttons |
@@ -78,7 +78,7 @@ dconf write /net/launchpad/plank/docks/dock1/theme "'Sakura-Glass'"
 
 Icon size and zoom: `icon-size` (default 36) and `zoom-percent` (default 175) under the same dconf path, or `plank --preferences`.
 
-**Stats position / card.** The stats live bottom right in `~/.config/conky/sakura/stats.conf` (`alignment`, `gap_x`, `gap_y`). The frosted card behind them is on by default because the dark mountains would swallow navy pixels; set `CARD = false` at the top of `stats.lua` for bare pixels. After editing, `pkill conky` and start the two widgets again with the commands in `~/.config/autostart/sakura-conky.desktop`.
+**Stats position, size and card.** The stats live bottom right in `~/.config/conky/sakura/stats.conf` (`alignment`, `gap_x`, `gap_y`). At the top of `stats.lua`, `ZOOM` resizes the whole widget (`0.8` = 20% smaller) and `CARD = false` drops the frosted card for bare pixels (the card is there because dark mountains would swallow navy pixels). After editing, `pkill conky` and start the two widgets again with the commands in `~/.config/autostart/sakura-conky.desktop`.
 
 **Sidebar.** Layout lives in `config/xfce4/xfce4-panel.xml` (edit before installing, or use *Panel Preferences* afterwards); the frosted rounded look lives in `config/gtk/sakura.css` (installed into `~/.config/gtk-3.0/gtk.css`).
 
@@ -87,7 +87,7 @@ Icon size and zoom: `icon-size` (default 36) and `zoom-percent` (default 175) un
 - Always visible instead of auto-hide: `autohide-behavior` → `0`
 - Other edge: `position` `p=` → `3` right · `7` left · `11` top · `12` bottom (for top/bottom also set `mode` → `0`; for the left edge flip `border-radius` to `0 22px 22px 0` and `border-right-width` to `border-left-width` in the CSS)
 
-**Window buttons.** Windows order on the right (`|OHMC`: menu chevron, minimize, maximize, close). To drop the chevron: `xfconf-query -c xfwm4 -p /general/button_layout -s "|HMC"`; for macOS order on the left: `"CHM|"`. The images come from `tools/gen_win11_buttons.py` (needs Pillow) into `config/xfwm4/buttons/`; edit the colors or stroke width there and re-run it.
+**Window buttons.** Windows order on the right (`|OHMC`: menu chevron, minimize, maximize, close). To drop the chevron: `xfconf-query -c xfwm4 -p /general/button_layout -s "|HMC"`; for macOS order on the left: `"CHM|"`. The title-bar images come from `tools/gen_win11_buttons.py` into `config/xfwm4/buttons/`. Apps with their own title bar use the SVGs in `config/gtk/titlebuttons/` (from `tools/gen_csd_buttons.py`) through the "window controls" rules in `config/gtk/sakura.css`; change `min-width` / `min-height` there to resize them. Already-open apps pick the change up when restarted.
 
 **Alt-Tab (3D switcher).** `bin/sakura-switcher` is a small Python daemon (GTK + libwnck + Pillow) started at login, so Alt+Tab opens instantly. The installer rebinds Alt+Tab and Alt+Shift+Tab to it (and releases xfwm4's own binding). Tweak the stack in the `Look` class at the top of the script (`dx`, `dy`, `dz` = how the windows fan out, `yaw` = tilt, `dist` = perspective strength, `unit` = size), then `pkill -f "sakura-switcher --daemon"`; it restarts on the next Alt+Tab. Notes:
 
@@ -101,6 +101,7 @@ Icon size and zoom: `icon-size` (default 36) and `zoom-percent` (default 175) un
 
 - **`apt` says a repository "does not have a Release file" / "is not signed" / "can't be done securely, and is therefore disabled by default"** (typical for abandoned PPAs such as `teejee2008`): the installer detects the offending source files and asks to disable them (renamed to `*.sakura-disabled`). Use `bash install.sh --fix-apt` to do it without asking. Undo with `sudo mv /etc/apt/sources.list.d/<file>.sakura-disabled /etc/apt/sources.list.d/<file>`. If it couldn't identify the repo, run `sudo apt-get update 2>&1 | grep -E "^(E|W):"` to see it and remove it manually; the installer continues either way.
 - **Conky shows a solid box or nothing:** make sure the compositor is on (*Settings → Window Manager Tweaks → Compositor*). If it still misbehaves, change `own_window_type = 'desktop'` to `'normal'` in both `.conf` files.
+- **Alt+Tab feels slow:** it should only use CPU for a split second per step. If it doesn't, lower the stack's cost by shrinking `unit` in the `Look` class, and check that the compositor is not set to software mode with huge shadows.
 - **Alt+Tab does nothing / looks wrong:** run `~/.local/bin/sakura-switcher --daemon` in a terminal and read the error (it needs `python3-gi`, `gir1.2-wnck-3.0`, `python3-pil`; the installer adds them). Make sure the compositor is on. `pkill -f "sakura-switcher --daemon"` restarts it, and `./install.sh --no-switcher` goes back to xfwm4's switcher.
 - **The pixel clock doesn't appear:** run `conky -c ~/.config/conky/sakura/clock.conf` in a terminal and read the error. The clock needs the `conky-all` package (the cairo build), not `conky-std`.
 - **Dock icons have no zoom / the dock has a dark box:** the compositor must be on (*Window Manager Tweaks → Compositor*). Restart the dock with `pkill plank; plank &`.
@@ -119,8 +120,8 @@ config/plank/                  Sakura + Sakura-Glass dock themes, dock defaults
 config/xfce4/                  panel layout (xfce4-panel.xml), whisker menu
 config/xfwm4/buttons/          Windows 11 style window buttons (PNG)
 bin/                           sakura-switcher (3D Alt-Tab daemon) + sakura-switcher-trigger (what the shortcut runs)
-tools/                         gen_win11_buttons.py (regenerates the button PNGs)
-config/gtk/                    sakura.css (frosted sidebar, Alt-Tab, terminal padding)
+tools/                         gen_win11_buttons.py / gen_csd_buttons.py (regenerate the button images)
+config/gtk/                    sakura.css (frosted sidebar, Alt-Tab, app title-bar buttons, terminal padding) + titlebuttons/ (SVG glyphs)
 config/terminal/               terminalrc (Xfce Terminal)
 fonts/                         Silkscreen (OFL)
 wallpapers/                    sakura-sunrise.jpg
@@ -136,5 +137,7 @@ wallpapers/                    sakura-sunrise.jpg
 - Inspired by the Conky pixel-clock desktop style that's popular in the Linux rice community.
 
 ## Contributing
+
+Maintained by [@purab715](https://github.com/purab715). Issues and PRs: <https://github.com/purab715/sakura-xfce/issues>.
 
 Issues and PRs welcome. Run `shellcheck install.sh uninstall.sh config/conky/*.sh` before submitting. CI does it too.

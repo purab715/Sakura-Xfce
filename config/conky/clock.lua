@@ -1,5 +1,5 @@
 -- Sakura Xfce :: dot-matrix pixel clock (drawn with cairo, see pixel.lua)
--- Big 7x12 pixel digits + a pixel-font date / weather block. Scaled from scale.lua.
+-- Big 10x16 pixel digits + a 7-row pixel-font date / weather block. Scaled from scale.lua.
 local HOME  = os.getenv("HOME")
 local SCALE = dofile(HOME .. "/.config/conky/sakura/scale.lua")
 local P     = dofile(HOME .. "/.config/conky/sakura/pixel.lua")
@@ -31,21 +31,21 @@ function conky_draw_clock()
   local cr, cs = P.begin()
   if not cr then return end
 
-  local U = math.max(3, math.floor(8 * SCALE + 0.5))   -- big pixel size
-  local u = math.max(2, math.floor(7 * SCALE + 0.5))   -- small pixel size
+  local U = 6 * SCALE                                   -- big pixel size (digits are 10 x 16 pixels)
+  local u = 5 * SCALE                                   -- small pixel size (letters are 7 rows)
   local t = os.date("*t")
   local hh, mm = string.format("%02d", t.hour), string.format("%02d", t.min)
 
-  -- HH : MM   (columns: 0, 9 | colon 19 | 24, 33)
-  local cols = { 0, 9, 24, 33 }
+  -- H H : M M    (columns: 0, 12 | colon 24 | 29, 41)
+  local cols = { 0, 12, 29, 41 }
   local digits = { hh:sub(1, 1), hh:sub(2, 2), mm:sub(1, 1), mm:sub(2, 2) }
   for i = 1, 4 do P.bitmap(cr, P.BIG[digits[i]], cols[i] * U, 0, U, P.NAVY, 1.0) end
   local blink = (t.sec % 2 == 0) and 1.0 or 0.35
-  P.bitmap(cr, { "11", "11" }, 19 * U, 3 * U, U, P.PINK, blink)
-  P.bitmap(cr, { "11", "11" }, 19 * U, 7 * U, U, P.PINK, blink)
+  P.bitmap(cr, { "11", "11" }, 24 * U, 4 * U,  U, P.PINK, blink)
+  P.bitmap(cr, { "11", "11" }, 24 * U, 10 * U, U, P.PINK, blink)
 
   -- weekday letters (vertical) | date, month, temperature
-  local y0, pitch, col2 = 15 * U, 8 * u, 9 * u
+  local y0, pitch, col2 = 19 * U, 10 * u, 10 * u
   local day = DAYS[t.wday]
   local rows = {
     { string.format("%02d", t.day), P.PINK },

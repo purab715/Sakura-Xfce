@@ -57,5 +57,49 @@
   font-weight: 600;
 }
 
+/* ── window controls that apps draw themselves (Settings, Files, Software, GTK dialogs…) ──
+   Same thin Windows 11 glyphs as the xfwm4 title bar, but bigger, on a round hit area.
+   @ASSETS@ is filled in by install.sh. The theme's own icon is hidden with `color: transparent`. */
+button.titlebutton:not(.appmenu):not(.suggested-action):not(.destructive-action) {
+  min-width: 36px;
+  min-height: 36px;
+  margin: 0 1px;
+  padding: 0;
+  border: none;
+  border-radius: 9999px;
+  box-shadow: none;
+  text-shadow: none;
+  color: transparent;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 36px 36px;
+}
+button.titlebutton.minimize:not(.suggested-action):not(.destructive-action) { background-image: url("@ASSETS@/minimize.svg"); }
+button.titlebutton.maximize:not(.suggested-action):not(.destructive-action) { background-image: url("@ASSETS@/maximize.svg"); }
+button.titlebutton.close:not(.suggested-action):not(.destructive-action)    { background-image: url("@ASSETS@/close.svg"); }
+.maximized button.titlebutton.maximize:not(.suggested-action):not(.destructive-action) { background-image: url("@ASSETS@/restore.svg"); }
+
+button.titlebutton.minimize:backdrop:not(.suggested-action):not(.destructive-action) { background-image: url("@ASSETS@/minimize-backdrop.svg"); }
+button.titlebutton.maximize:backdrop:not(.suggested-action):not(.destructive-action) { background-image: url("@ASSETS@/maximize-backdrop.svg"); }
+button.titlebutton.close:backdrop:not(.suggested-action):not(.destructive-action)    { background-image: url("@ASSETS@/close-backdrop.svg"); }
+.maximized button.titlebutton.maximize:backdrop:not(.suggested-action):not(.destructive-action) { background-image: url("@ASSETS@/restore-backdrop.svg"); }
+
+/* round highlight on hover; close turns red with a white glyph */
+button.titlebutton:hover:not(.appmenu):not(.suggested-action):not(.destructive-action) {
+  background-color: rgba(0, 0, 0, 0.08);
+}
+button.titlebutton:active:not(.appmenu):not(.suggested-action):not(.destructive-action) {
+  background-color: rgba(0, 0, 0, 0.15);
+}
+button.titlebutton.close:hover:not(.suggested-action):not(.destructive-action) {
+  background-color: #c42b1c;
+  background-image: url("@ASSETS@/close-hover.svg");
+}
+button.titlebutton.close:active:not(.suggested-action):not(.destructive-action) {
+  background-color: #ac2417;
+  background-image: url("@ASSETS@/close-hover.svg");
+}
+
 /* ── terminal: breathing room ───────────────────────────────────────────── */
 vte-terminal, VteTerminal { padding: 10px 14px; }

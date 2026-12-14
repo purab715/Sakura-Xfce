@@ -141,7 +141,7 @@ if [ "$SKIP_PKGS" -eq 0 ]; then
         xfce4-whiskermenu-plugin xfce4-pulseaudio-plugin xfce4-power-manager-plugins xfce4-notifyd
         git curl fontconfig dconf-cli x11-xserver-utils
         sassc libglib2.0-dev-bin gtk2-engines-murrine gnome-themes-extra
-        python3-gi python3-gi-cairo python3-cairo python3-pil gir1.2-gtk-3.0 gir1.2-wnck-3.0 xdotool)
+        python3-gi python3-gi-cairo python3-cairo python3-pil gir1.2-gtk-3.0 gir1.2-wnck-3.0 librsvg2-common xdotool)
   apt_update_with_repair
   sudo apt-get install -y "${PKGS[@]}" \
     || die "Package install failed. Fix the apt error above (see README → Troubleshooting) or install the packages manually and re-run with --skip-packages."
@@ -314,7 +314,12 @@ sleep 1
 mkdir -p "$XFCONF_DIR" "$CONFIG_DIR/xfce4/panel"
 install -m 644 "$REPO_DIR/config/xfce4/xfce4-panel.xml" "$XFCONF_DIR/xfce4-panel.xml"
 install -m 644 "$REPO_DIR/config/xfce4/whiskermenu-1.rc" "$CONFIG_DIR/xfce4/panel/whiskermenu-1.rc"
-write_block "$CONFIG_DIR/gtk-3.0/gtk.css" "/* >>> sakura-xfce >>> */" "/* <<< sakura-xfce <<< */" < "$REPO_DIR/config/gtk/sakura.css"
+# window buttons drawn by apps themselves (GTK headerbars) use these SVGs; the CSS needs their absolute path
+ASSETS_DIR="$STATE_DIR/titlebuttons"
+mkdir -p "$ASSETS_DIR"
+cp -f "$REPO_DIR"/config/gtk/titlebuttons/*.svg "$ASSETS_DIR/"
+sed "s|@ASSETS@|file://$ASSETS_DIR|g" "$REPO_DIR/config/gtk/sakura.css" \
+  | write_block "$CONFIG_DIR/gtk-3.0/gtk.css" "/* >>> sakura-xfce >>> */" "/* <<< sakura-xfce <<< */"
 
 # ── 7b. terminal + prompt ─────────────────────────────────────────────────────
 log "Styling the terminal"
