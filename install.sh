@@ -15,6 +15,7 @@
 #    --skip-theme     keep your current GTK/icon/window theme
 #    --no-prompt      don't touch your bash prompt (~/.bashrc)
 #    --no-switcher    keep xfwm4's built-in Alt-Tab (skip the 3D switcher)
+#    --no-cursor      keep your current mouse cursor theme
 # ──────────────────────────────────────────────────────────────────────────────
 set -Eeuo pipefail
 
@@ -29,7 +30,7 @@ WALL_DIR="$HOME/.local/share/backgrounds/sakura-xfce"
 FONT_DIR="$HOME/.local/share/fonts/sakura-xfce"
 PLANK_THEMES="$HOME/.local/share/plank/themes"
 
-ASSUME_YES=0; SKIP_PKGS=0; SKIP_THEME=0; FIX_APT=0; NO_PROMPT=0; NO_SWITCHER=0
+ASSUME_YES=0; SKIP_PKGS=0; SKIP_THEME=0; FIX_APT=0; NO_PROMPT=0; NO_SWITCHER=0; NO_CURSOR=0
 APT_SOURCES_DIR="${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
 
 c_pink=$'\e[38;5;211m'; c_dim=$'\e[2m'; c_red=$'\e[31m'; c_off=$'\e[0m'
@@ -40,6 +41,20 @@ info() { printf '%s   %s%s\n' "$c_dim" "$*" "$c_off"; }
 warn() { printf '%s⚠  %s%s\n' "$c_red" "$*" "$c_off" >&2; }
 die()  { printf '%s✗  %s%s\n' "$c_red" "$*" "$c_off" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
+
+# Set KEY=VALUE inside [SECTION] of an ini file (created if needed):  ini_set FILE SECTION KEY VALUE
+ini_set() {
+  local f="$1" sec="$2" key="$3" val="$4" hdr
+  hdr="^\\[${sec}\\]"
+  mkdir -p "$(dirname "$f")"; touch "$f"
+  if ! grep -q "$hdr" "$f"; then
+    printf '\n[%s]\n%s=%s\n' "$sec" "$key" "$val" >> "$f"
+  elif sed -n "/${hdr}/,/^\\[/p" "$f" | grep -q "^${key}[[:space:]]*="; then
+    sed -i "/${hdr}/,/^\\[/ s|^${key}[[:space:]]*=.*|${key}=${val}|" "$f"
+  else
+    sed -i "/${hdr}/a ${key}=${val}" "$f"
+  fi
+}
 
 # Idempotently (re)write a marked block at the end of a file:  write_block FILE BEGIN END < body
 write_block() {
@@ -52,7 +67,7 @@ write_block() {
   { printf '\n%s\n' "$b"; printf '%s\n' "$body"; printf '%s\n' "$e"; } >> "$f"
 }
 
-usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,2\}//'; exit 0; }
+usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,2\}//'; exit 0; }
 
 for arg in "$@"; do
   case "$arg" in
@@ -62,6 +77,7 @@ for arg in "$@"; do
     --skip-theme)     SKIP_THEME=1 ;;
     --no-prompt)      NO_PROMPT=1 ;;
     --no-switcher)    NO_SWITCHER=1 ;;
+    --no-cursor)      NO_CURSOR=1 ;;
     -h|--help)        usage ;;
     *) die "Unknown option: $arg (try --help)" ;;
   esac
@@ -156,19 +172,38 @@ for bin in plank conky xfconf-query dconf curl; do
 done
 
 # ── 2. backup ─────────────────────────────────────────────────────────────────
-log "Backing up your current configuration"
-BACKUP="$STATE_DIR/backup/$(date +%Y%m%d-%H%M%S)"
-mkdir -p "$BACKUP" "$STATE_DIR"
-[ -d "$XFCONF_DIR" ]            && cp -a "$XFCONF_DIR" "$BACKUP/xfconf"
-[ -d "$CONFIG_DIR/plank" ]      && cp -a "$CONFIG_DIR/plank" "$BACKUP/plank"
-[ -d "$CONFIG_DIR/conky" ]      && cp -a "$CONFIG_DIR/conky" "$BACKUP/conky"
-[ -d "$CONFIG_DIR/xfce4/panel" ] && cp -a "$CONFIG_DIR/xfce4/panel" "$BACKUP/panel"
-[ -d "$CONFIG_DIR/xfce4/terminal" ] && cp -a "$CONFIG_DIR/xfce4/terminal" "$BACKUP/terminal"
-[ -f "$CONFIG_DIR/gtk-3.0/gtk.css" ] && cp -a "$CONFIG_DIR/gtk-3.0/gtk.css" "$BACKUP/gtk.css"
-[ -f "$HOME/.bashrc" ] && cp -a "$HOME/.bashrc" "$BACKUP/bashrc"
-dconf dump /net/launchpad/plank/ > "$BACKUP/plank.dconf" 2>/dev/null || true
+# The FIRST snapshot is kept as "original" and re-running the installer never replaces it, so
+# ./uninstall.sh always returns you to how things were before Sakura Xfce.
+BACKUP_ROOT="$STATE_DIR/backup"
+BACKUP="$BACKUP_ROOT/original"
+mkdir -p "$BACKUP_ROOT"
+if [ -d "$BACKUP" ]; then
+  info "Keeping your original backup ($BACKUP)"
+else
+  oldest=""
+  for d in "$BACKUP_ROOT"/[0-9]*-[0-9]*; do     # timestamped snapshots from older installer versions (oldest first)
+    [ -d "$d" ] && { oldest="$(basename "$d")"; break; }
+  done
+  if [ -n "$oldest" ]; then          # an earlier installer version: its oldest snapshot is the closest to your original
+    log "Keeping your earliest backup as the original"
+    mv "$BACKUP_ROOT/$oldest" "$BACKUP"
+  else
+    log "Backing up your current configuration"
+    mkdir -p "$BACKUP"
+    [ -d "$XFCONF_DIR" ]                && cp -a "$XFCONF_DIR" "$BACKUP/xfconf"
+    [ -d "$CONFIG_DIR/plank" ]          && cp -a "$CONFIG_DIR/plank" "$BACKUP/plank"
+    [ -d "$CONFIG_DIR/conky" ]          && cp -a "$CONFIG_DIR/conky" "$BACKUP/conky"
+    [ -d "$CONFIG_DIR/xfce4/panel" ]    && cp -a "$CONFIG_DIR/xfce4/panel" "$BACKUP/panel"
+    [ -d "$CONFIG_DIR/xfce4/terminal" ] && cp -a "$CONFIG_DIR/xfce4/terminal" "$BACKUP/terminal"
+    [ -f "$CONFIG_DIR/gtk-3.0/gtk.css" ] && cp -a "$CONFIG_DIR/gtk-3.0/gtk.css" "$BACKUP/gtk.css"
+    [ -f "$HOME/.bashrc" ]              && cp -a "$HOME/.bashrc" "$BACKUP/bashrc"
+    [ -f "$CONFIG_DIR/gtk-3.0/settings.ini" ] && cp -a "$CONFIG_DIR/gtk-3.0/settings.ini" "$BACKUP/gtk3-settings.ini"
+    [ -f "$HOME/.icons/default/index.theme" ] && cp -a "$HOME/.icons/default/index.theme" "$BACKUP/icons-default-index.theme"
+    dconf dump /net/launchpad/plank/ > "$BACKUP/plank.dconf" 2>/dev/null || true
+    info "Backup saved to $BACKUP"
+  fi
+fi
 echo "$BACKUP" > "$STATE_DIR/last-backup"
-info "Backup saved to $BACKUP"
 
 # ── 3. fonts + wallpaper ──────────────────────────────────────────────────────
 log "Installing pixel font and wallpaper"
@@ -245,6 +280,25 @@ else
   GTK_THEME="$(xfconf-query -c xsettings -p /Net/ThemeName 2>/dev/null || echo Adwaita)"
 fi
 info "GTK theme: $GTK_THEME   Window buttons: ${WM_THEME:-unchanged}   Icons: $ICON_THEME"
+
+# ── 4b. cursor theme ──────────────────────────────────────────────────────────
+CURSOR_THEME=""
+if [ "$NO_CURSOR" -eq 0 ]; then
+  log "Installing the Sakura-Outline cursor theme"
+  CUR_SRC="$REPO_DIR/config/cursors/Sakura-Outline"
+  CUR_DST="$ICON_DIR/Sakura-Outline"
+  rm -rf "$CUR_DST"; mkdir -p "$CUR_DST/cursors"
+  cp -f "$CUR_SRC"/cursors/* "$CUR_DST/cursors/"
+  cp -f "$CUR_SRC/index.theme" "$CUR_DST/"
+  while read -r alias target; do                    # alias -> canonical cursor (default, pointer, wait, ...)
+    [ -n "$alias" ] && ln -sf "$target" "$CUR_DST/cursors/$alias"
+  done < "$CUR_SRC/aliases.txt"
+  mkdir -p "$HOME/.icons/default"                   # X11 apps that ignore the GTK settings read this
+  printf '[Icon Theme]\nName=Default\nInherits=Sakura-Outline\n' > "$HOME/.icons/default/index.theme"
+  CURSOR_THEME="Sakura-Outline"
+else
+  info "Keeping your current cursor theme (--no-cursor)"
+fi
 
 # ── 5. conky ──────────────────────────────────────────────────────────────────
 log "Installing conky widgets"
@@ -351,6 +405,20 @@ xq xfwm4 /general/use_compositing   bool   true
 xq xfwm4 /general/shadow_opacity    int    55
 xq xfwm4 /general/show_dock_shadow  bool   false
 
+# window buttons for apps that draw their own title bar (Thunar, Settings, ...): always minimize, maximize, close
+xq xsettings /Gtk/DecorationLayout string ":minimize,maximize,close"
+ini_set "$CONFIG_DIR/gtk-3.0/settings.ini" Settings gtk-decoration-layout ":minimize,maximize,close"
+ini_set "$CONFIG_DIR/gtk-4.0/settings.ini" Settings gtk-decoration-layout ":minimize,maximize,close"
+if have gsettings; then
+  gsettings set org.gnome.desktop.wm.preferences button-layout ':minimize,maximize,close' >/dev/null 2>&1 || true
+fi
+
+# mouse cursor
+if [ -n "$CURSOR_THEME" ]; then
+  xq xsettings /Gtk/CursorThemeName string "$CURSOR_THEME"
+  xq xsettings /Gtk/CursorThemeSize int 32
+fi
+
 # Alt-Tab: centered icon tiles (styled by sakura.css), live preview of the selected window
 xq xfwm4 /general/cycle_tabwin_mode int  0
 xq xfwm4 /general/cycle_preview     bool true
@@ -387,14 +455,7 @@ PY
   then
     mkdir -p "$BIN_DIR" "$AUTOSTART"
     install -m 755 "$REPO_DIR/bin/sakura-switcher" "$REPO_DIR/bin/sakura-switcher-trigger" "$BIN_DIR/"
-    cat > "$AUTOSTART/sakura-switcher.desktop" <<DESK
-[Desktop Entry]
-Type=Application
-Name=Sakura Switcher
-Comment=3D Alt-Tab window switcher
-Exec=$BIN_DIR/sakura-switcher --daemon
-X-GNOME-Autostart-enabled=true
-DESK
+    rm -f "$AUTOSTART/sakura-switcher.desktop"   # older versions autostarted it; it now starts on demand
     KS=xfce4-keyboard-shortcuts
     # Only take over Alt+Tab when both shortcut sets are already customised (the normal state of a
     # running Xfce session). Otherwise we'd risk wiping the default shortcuts, so we leave Alt+Tab alone.
@@ -438,8 +499,7 @@ sleep 1
 ( setsid conky -c "$CONKY_DIR/clock.conf" >/dev/null 2>&1 & )
 ( setsid conky -c "$CONKY_DIR/stats.conf" >/dev/null 2>&1 & )
 if [ "$SWITCHER_ON" -eq 1 ]; then
-  pkill -f 'sakura-switcher --daemon' >/dev/null 2>&1 || true
-  ( setsid "$BIN_DIR/sakura-switcher" --daemon >/dev/null 2>&1 & )
+  pkill -f 'sakura-switcher --daemon' >/dev/null 2>&1 || true   # (it starts again on the next Alt+Tab)
 fi
 
 echo

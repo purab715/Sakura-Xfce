@@ -1,11 +1,11 @@
 /* Sakura Xfce: neutral frosted sidebar, Windows-style Alt-Tab, terminal padding */
 
-/* ── sidebar: translucent, neutral (no color tint), rounded ─────────────── */
+/* ── sidebar: nearly clear, with a thin dark outline so it stays visible; rounded ───────────── */
 #XfcePanelWindow,
 .xfce4-panel.background {
-  background-color: rgba(255, 255, 255, 0.22);
+  background-color: rgba(0, 0, 0, 0.05);
   background-image: none;
-  border: 1px solid rgba(255, 255, 255, 0.45);
+  border: 1px solid rgba(0, 0, 0, 0.55);
   border-right-width: 0;
   border-radius: 22px 0 0 22px;
   box-shadow: none;
@@ -20,9 +20,9 @@
   border-radius: 12px;
   padding: 3px;
 }
-.xfce4-panel button:hover   { background-color: rgba(255, 255, 255, 0.40); }
+.xfce4-panel button:hover   { background-color: rgba(0, 0, 0, 0.10); }
 .xfce4-panel button:active,
-.xfce4-panel button:checked { background-color: rgba(255, 255, 255, 0.60); }
+.xfce4-panel button:checked { background-color: rgba(0, 0, 0, 0.18); }
 
 /* ── Alt-Tab (xfwm4 switcher): centered icon tiles on a frosted rounded card ── */
 #xfwm-tabwin {

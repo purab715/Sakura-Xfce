@@ -26,7 +26,7 @@ rm -f  "$HOME/.local/bin/sakura-switcher" "$HOME/.local/bin/sakura-switcher-trig
 rm -f  "$CONFIG_DIR/autostart/sakura-conky.desktop" "$CONFIG_DIR/autostart/plank.desktop"
 rm -rf "$CONFIG_DIR/conky/sakura"
 rm -rf "$HOME/.local/share/plank/themes/Sakura" "$HOME/.local/share/plank/themes/Sakura-Glass"
-rm -rf "$STATE_DIR/titlebuttons" "$HOME/.themes/Sakura-Win11" "$HOME/.local/share/backgrounds/sakura-xfce" "$HOME/.local/share/fonts/sakura-xfce"
+rm -rf "$STATE_DIR/titlebuttons" "$HOME/.themes/Sakura-Win11" "${XDG_DATA_HOME:-$HOME/.local/share}/icons/Sakura-Outline" "$HOME/.local/share/backgrounds/sakura-xfce" "$HOME/.local/share/fonts/sakura-xfce"
 rm -f  "$CONFIG_DIR/xfce4/panel/whiskermenu-1.rc"
 
 # remove only our marked blocks (never overwrite files you may have edited since)
@@ -55,9 +55,18 @@ if [ -n "$BACKUP" ] && [ -d "$BACKUP" ]; then
   else
     rm -f "$CONFIG_DIR/xfce4/terminal/terminalrc"
   fi
+  if [ -f "$BACKUP/icons-default-index.theme" ]; then
+    cp -a "$BACKUP/icons-default-index.theme" "$HOME/.icons/default/index.theme"
+  elif grep -q "Sakura-Outline" "$HOME/.icons/default/index.theme" 2>/dev/null; then
+    rm -f "$HOME/.icons/default/index.theme"
+  fi
+  [ -f "$BACKUP/gtk3-settings.ini" ] && cp -a "$BACKUP/gtk3-settings.ini" "$CONFIG_DIR/gtk-3.0/settings.ini"
   [ -s "$BACKUP/plank.dconf" ] && dconf load /net/launchpad/plank/ < "$BACKUP/plank.dconf" || true
   ( setsid xfce4-panel >/dev/null 2>&1 & )
   xfdesktop --reload >/dev/null 2>&1 || true
+  # the snapshot is consumed: the next install will take a fresh one
+  mv "$BACKUP" "$(dirname "$BACKUP")/restored-$(date +%Y%m%d-%H%M%S)"
+  rm -f "$STATE_DIR/last-backup"
 else
   echo "⚠  No backup found; only Sakura files were removed. Reset the theme in Settings → Appearance."
 fi

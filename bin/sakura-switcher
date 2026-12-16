@@ -6,14 +6,17 @@ Sakura Switcher: a Windows-11 style "flip" Alt-Tab for Xfce.
   * blurred, darkened backdrop; the selected window gets a cyan outline and its title underneath
   * hold Alt, tap Tab to cycle (Shift+Tab / arrows go back), release Alt to switch, Esc cancels
 
-It runs as a small background daemon (started at login) so it opens instantly; the Alt+Tab
-shortcut just sends it a signal (see sakura-switcher-trigger).
+It runs as a small background daemon that is started on demand by the Alt+Tab shortcut (see
+sakura-switcher-trigger) and quits by itself after a while without use, so it costs no RAM when idle
+(GTK alone is ~80 MB). Set SAKURA_SWITCHER_IDLE=0 in the environment to keep it resident.
 
   sakura-switcher --daemon              run the daemon (what autostart does)
   sakura-switcher --snapshot out.png    render the switcher once to a PNG (for testing)
         [--demo] [--sel 2] [--size 1920x1080]
 """
 import argparse
+import ctypes
+import gc
 import math
 import os
 import signal
@@ -34,6 +37,24 @@ CYAN = (0.298, 0.761, 1.0)
 MAX_THUMB = (640, 400)       # thumbnails are downscaled to this once, when the switcher opens
 MAX_FAN = 6.5                # panels further back than this are not drawn
 ANIM_SECONDS = 0.17          # length of one step of the animation
+IDLE_EXIT_SECONDS = int(os.environ.get("SAKURA_SWITCHER_IDLE", "45"))   # quit after this long unused (0 = never)
+
+_libc = None
+try:
+    _libc = ctypes.CDLL("libc.so.6")
+    _libc.mallopt(-3, 128 * 1024)       # M_MMAP_THRESHOLD: big pixel buffers are mmap'd, so freeing returns them
+except Exception:
+    _libc = None
+
+
+def release_memory():
+    """Hand freed memory back to the OS (thumbnails and the backdrop are several MB)."""
+    gc.collect()
+    if _libc is not None:
+        try:
+            _libc.malloc_trim(0)
+        except Exception:
+            pass
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -430,7 +451,8 @@ def screen_shot(x, y, w, h):
 
 
 class Desktop:
-    """Window list in most-recently-used order, via libwnck."""
+    """Window list via libwnck. Order: the active window, then the rest from the top of the stack down
+    (the WM raises a window when it gets focus, so this is most-recently-used order)."""
 
     def __init__(self):
         gi.require_version("Wnck", "3.0")
@@ -438,27 +460,13 @@ class Desktop:
         self.Wnck = Wnck
         self.screen = Wnck.Screen.get_default()
         self.screen.force_update()
-        self.mru = []
-        act = self.screen.get_active_window()
-        if act:
-            self.mru.append(act.get_xid())
-        self.screen.connect("active-window-changed", self._on_active)
-
-    def _on_active(self, screen, prev):
-        w = screen.get_active_window()
-        if w is None:
-            return
-        xid = w.get_xid()
-        if xid in self.mru:
-            self.mru.remove(xid)
-        self.mru.insert(0, xid)
-        del self.mru[64:]
 
     def windows(self):
         W = self.Wnck
         ws = self.screen.get_active_workspace()
+        active = self.screen.get_active_window()
         out = []
-        for w in self.screen.get_windows():
+        for w in reversed(self.screen.get_windows_stacked()):      # top of the stack first
             if w.get_window_type() not in (W.WindowType.NORMAL, W.WindowType.DIALOG):
                 continue
             if w.is_skip_tasklist():
@@ -466,11 +474,9 @@ class Desktop:
             if ws is not None and not w.is_on_workspace(ws) and not w.is_pinned():
                 continue
             out.append(w)
-
-        def key(w):
-            xid = w.get_xid()
-            return self.mru.index(xid) if xid in self.mru else len(self.mru) + 1
-        out.sort(key=key)
+        if active is not None and active in out:
+            out.remove(active)
+            out.insert(0, active)
         return out
 
     def entries(self):
@@ -653,7 +659,10 @@ class Overlay(Gtk.Window):
         except Exception:
             pass
         self.destroy()
+        self.entries, self.backdrop, self._bd, self.quads = [], None, None, {}
         Switcher.instance.overlay = None
+        Switcher.instance.touch()
+        GLib.idle_add(release_memory)
 
 
 class Switcher:
@@ -663,8 +672,21 @@ class Switcher:
         Switcher.instance = self
         self.desktop = Desktop()
         self.overlay = None
+        self.last_used = time.monotonic()
+        if IDLE_EXIT_SECONDS > 0:
+            GLib.timeout_add_seconds(5, self.idle_check)
+
+    def touch(self):
+        self.last_used = time.monotonic()
+
+    def idle_check(self):
+        if self.overlay is None and time.monotonic() - self.last_used > IDLE_EXIT_SECONDS:
+            Gtk.main_quit()
+            return False
+        return True
 
     def trigger(self, reverse=False):
+        self.touch()
         if self.overlay is not None and not self.overlay.done:
             self.overlay.step(-1 if reverse else 1)
             return
@@ -694,12 +716,13 @@ def run_daemon():
         return 0
     except (OSError, ValueError):
         pass
-    with open(pf, "w") as fh:
-        fh.write(str(os.getpid()))
     sw = Switcher()
     GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR1, lambda: (sw.trigger(False), True)[1])
     GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR2, lambda: (sw.trigger(True), True)[1])
     GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])
+    release_memory()
+    with open(pf, "w") as fh:               # written last: the trigger script treats it as "ready"
+        fh.write(str(os.getpid()))
     try:
         Gtk.main()
     finally:
