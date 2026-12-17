@@ -16,6 +16,7 @@
 #    --no-prompt      don't touch your bash prompt (~/.bashrc)
 #    --no-switcher    keep xfwm4's built-in Alt-Tab (skip the 3D switcher)
 #    --no-cursor      keep your current mouse cursor theme
+#    --force-themes   rebuild Colloid / WhiteSur / Win11 even if already installed
 # ──────────────────────────────────────────────────────────────────────────────
 set -Eeuo pipefail
 
@@ -30,7 +31,7 @@ WALL_DIR="$HOME/.local/share/backgrounds/sakura-xfce"
 FONT_DIR="$HOME/.local/share/fonts/sakura-xfce"
 PLANK_THEMES="$HOME/.local/share/plank/themes"
 
-ASSUME_YES=0; SKIP_PKGS=0; SKIP_THEME=0; FIX_APT=0; NO_PROMPT=0; NO_SWITCHER=0; NO_CURSOR=0
+ASSUME_YES=0; SKIP_PKGS=0; SKIP_THEME=0; FIX_APT=0; NO_PROMPT=0; NO_SWITCHER=0; NO_CURSOR=0; FORCE_THEMES=0
 APT_SOURCES_DIR="${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
 
 c_pink=$'\e[38;5;211m'; c_dim=$'\e[2m'; c_red=$'\e[31m'; c_off=$'\e[0m'
@@ -67,7 +68,7 @@ write_block() {
   { printf '\n%s\n' "$b"; printf '%s\n' "$body"; printf '%s\n' "$e"; } >> "$f"
 }
 
-usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,2\}//'; exit 0; }
+usage() { sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,2\}//'; exit 0; }
 
 for arg in "$@"; do
   case "$arg" in
@@ -78,6 +79,7 @@ for arg in "$@"; do
     --no-prompt)      NO_PROMPT=1 ;;
     --no-switcher)    NO_SWITCHER=1 ;;
     --no-cursor)      NO_CURSOR=1 ;;
+    --force-themes)   FORCE_THEMES=1 ;;
     -h|--help)        usage ;;
     *) die "Unknown option: $arg (try --help)" ;;
   esac
@@ -220,7 +222,9 @@ if [ "$SKIP_THEME" -eq 0 ]; then
   mkdir -p "$HOME/.themes" "$ICON_DIR"
 
   log "Installing Colloid GTK theme (light, neutral)"
-  if git clone --depth=1 https://github.com/vinceliuice/Colloid-gtk-theme "$TMP/colloid" >/dev/null 2>&1; then
+  if [ "$FORCE_THEMES" -eq 0 ] && [ -d "$HOME/.themes/Colloid-Light/gtk-3.0" ]; then
+    info "Colloid-Light is already installed (use --force-themes to rebuild)"
+  elif git clone --depth=1 https://github.com/vinceliuice/Colloid-gtk-theme "$TMP/colloid" >/dev/null 2>&1; then
     ( cd "$TMP/colloid" \
       && { ./install.sh -d "$HOME/.themes" -c light --tweaks rimless >/dev/null 2>&1 \
            || ./install.sh -d "$HOME/.themes" -c light >/dev/null 2>&1; } ) \
@@ -236,7 +240,9 @@ if [ "$SKIP_THEME" -eq 0 ]; then
 
   # Window frame comes from WhiteSur; the buttons are replaced with Windows-11-style circular ones
   log "Building the window theme (Windows 11 style circular buttons)"
-  if git clone --depth=1 https://github.com/vinceliuice/WhiteSur-gtk-theme "$TMP/whitesur" >/dev/null 2>&1; then
+  if [ "$FORCE_THEMES" -eq 0 ] && [ -d "$HOME/.themes/WhiteSur-Light/xfwm4" ]; then
+    info "WhiteSur-Light is already installed (use --force-themes to rebuild)"
+  elif git clone --depth=1 https://github.com/vinceliuice/WhiteSur-gtk-theme "$TMP/whitesur" >/dev/null 2>&1; then
     ( cd "$TMP/whitesur" && ./install.sh -d "$HOME/.themes" -c light -o normal >/dev/null 2>&1 ) \
       || warn "WhiteSur install script failed"
   else
@@ -247,6 +253,11 @@ if [ "$SKIP_THEME" -eq 0 ]; then
     mkdir -p "$HOME/.themes/Sakura-Win11/xfwm4"
     cp -a "$HOME/.themes/WhiteSur-Light/xfwm4/." "$HOME/.themes/Sakura-Win11/xfwm4/"
     cp -f "$REPO_DIR"/config/xfwm4/buttons/*.png "$HOME/.themes/Sakura-Win11/xfwm4/"
+    # xfwm4 only supports 1-bit transparency in button images, so they are opaque with the title bar colour
+    # baked in. Re-bake them against this theme's real title bar (falls back to the shipped pre-rendered files).
+    python3 "$REPO_DIR/tools/gen_win11_buttons.py" "$HOME/.themes/Sakura-Win11/xfwm4" \
+        --bg-from "$HOME/.themes/Sakura-Win11/xfwm4" >/dev/null 2>&1 \
+      || info "using the pre-rendered window buttons"
     # darker title text, a little air between the round buttons
     sed -i -e 's/^active_text_color=.*/active_text_color=#2b2b2b/' \
            -e 's/^inactive_text_color=.*/inactive_text_color=#8c8c8c/' \
@@ -258,7 +269,9 @@ if [ "$SKIP_THEME" -eq 0 ]; then
   fi
 
   log "Installing Windows 11 icons (files, folders, apps)"
-  if git clone --depth=1 https://github.com/yeyushengfan258/Win11-icon-theme "$TMP/win11" >/dev/null 2>&1; then
+  if [ "$FORCE_THEMES" -eq 0 ] && [ -d "$ICON_DIR/Win11" ]; then
+    info "Win11 icons are already installed (use --force-themes to rebuild)"
+  elif git clone --depth=1 https://github.com/yeyushengfan258/Win11-icon-theme "$TMP/win11" >/dev/null 2>&1; then
     ( cd "$TMP/win11" && ./install.sh -d "$ICON_DIR" -t default >/dev/null 2>&1 ) \
       || warn "Win11 icon install script failed"
   else
@@ -282,19 +295,26 @@ fi
 info "GTK theme: $GTK_THEME   Window buttons: ${WM_THEME:-unchanged}   Icons: $ICON_THEME"
 
 # ── 4b. cursor theme ──────────────────────────────────────────────────────────
+# Cursors are read from several places: GTK apps follow the GTK settings, but the window manager, the
+# desktop and non-GTK apps use X resources and ~/.icons. So every one of them is set below.
 CURSOR_THEME=""
 if [ "$NO_CURSOR" -eq 0 ]; then
   log "Installing the Sakura-Outline cursor theme"
   CUR_SRC="$REPO_DIR/config/cursors/Sakura-Outline"
-  CUR_DST="$ICON_DIR/Sakura-Outline"
-  rm -rf "$CUR_DST"; mkdir -p "$CUR_DST/cursors"
+  CUR_DST="$HOME/.icons/Sakura-Outline"             # the classic path every toolkit searches
+  rm -rf "$CUR_DST" "$ICON_DIR/Sakura-Outline"      # (an older version of this installer used ~/.local/share/icons)
+  mkdir -p "$CUR_DST/cursors"
   cp -f "$CUR_SRC"/cursors/* "$CUR_DST/cursors/"
   cp -f "$CUR_SRC/index.theme" "$CUR_DST/"
   while read -r alias target; do                    # alias -> canonical cursor (default, pointer, wait, ...)
     [ -n "$alias" ] && ln -sf "$target" "$CUR_DST/cursors/$alias"
   done < "$CUR_SRC/aliases.txt"
-  mkdir -p "$HOME/.icons/default"                   # X11 apps that ignore the GTK settings read this
+  mkdir -p "$HOME/.icons/default"                   # the "default" theme X11 apps fall back to
   printf '[Icon Theme]\nName=Default\nInherits=Sakura-Outline\n' > "$HOME/.icons/default/index.theme"
+  write_block "$HOME/.Xresources" "! >>> sakura-xfce >>>" "! <<< sakura-xfce <<<" <<'XRES'
+Xcursor.theme: Sakura-Outline
+Xcursor.size: 32
+XRES
   CURSOR_THEME="Sakura-Outline"
 else
   info "Keeping your current cursor theme (--no-cursor)"
@@ -417,6 +437,17 @@ fi
 if [ -n "$CURSOR_THEME" ]; then
   xq xsettings /Gtk/CursorThemeName string "$CURSOR_THEME"
   xq xsettings /Gtk/CursorThemeSize int 32
+  for gv in gtk-3.0 gtk-4.0; do
+    ini_set "$CONFIG_DIR/$gv/settings.ini" Settings gtk-cursor-theme-name "$CURSOR_THEME"
+    ini_set "$CONFIG_DIR/$gv/settings.ini" Settings gtk-cursor-theme-size 32
+  done
+  if have gsettings; then
+    gsettings set org.gnome.desktop.interface cursor-theme "$CURSOR_THEME" >/dev/null 2>&1 || true
+    gsettings set org.gnome.desktop.interface cursor-size 32 >/dev/null 2>&1 || true
+  fi
+  if have xrdb; then                                # for the window manager, desktop and non-GTK apps
+    printf 'Xcursor.theme: %s\nXcursor.size: 32\n' "$CURSOR_THEME" | xrdb -merge - >/dev/null 2>&1 || true
+  fi
 fi
 
 # Alt-Tab: centered icon tiles (styled by sakura.css), live preview of the selected window
@@ -491,6 +522,10 @@ xfdesktop --reload >/dev/null 2>&1 || true
 # ── 9. (re)start everything ───────────────────────────────────────────────────
 log "Starting panel, dock and widgets"
 ( setsid xfce4-panel >/dev/null 2>&1 & )
+# restart the window manager: it only reads the window-theme images and the cursor theme at start-up
+# (re-selecting the same theme name does not reload it). Open windows stay open.
+if have xfwm4; then ( setsid xfwm4 --replace >/dev/null 2>&1 & ); sleep 1; fi
+if have xsetroot; then xsetroot -cursor_name left_ptr >/dev/null 2>&1 || true; fi
 thunar -q >/dev/null 2>&1 || true
 pkill -x plank >/dev/null 2>&1 || true
 pkill -x conky >/dev/null 2>&1 || true

@@ -6,6 +6,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: ShellCheck
-        run: shellcheck install.sh uninstall.sh config/conky/*.sh bin/sakura-switcher-trigger
+        run: shellcheck install.sh uninstall.sh config/conky/*.sh bin/sakura-switcher-trigger tools/*.sh
       - name: Validate XML
         run: sudo apt-get install -y libxml2-utils && xmllint --noout config/xfce4/xfce4-panel.xml

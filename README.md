@@ -88,7 +88,7 @@ Icon size and zoom: `icon-size` (default 36) and `zoom-percent` (default 175) un
 - Always visible instead of auto-hide: `autohide-behavior` → `0`
 - Other edge: `position` `p=` → `3` right · `7` left · `11` top · `12` bottom (for top/bottom also set `mode` → `0`; for the left edge flip `border-radius` to `0 22px 22px 0` and `border-right-width` to `border-left-width` in the CSS)
 
-**Window buttons.** Windows order on the right (`|OHMC`: menu chevron, minimize, maximize, close). To drop the chevron: `xfconf-query -c xfwm4 -p /general/button_layout -s "|HMC"`; for macOS order on the left: `"CHM|"`. The title-bar images come from `tools/gen_win11_buttons.py` into `config/xfwm4/buttons/`. Apps with their own title bar use the SVGs in `config/gtk/titlebuttons/` (from `tools/gen_csd_buttons.py`) through the "window controls" rules in `config/gtk/sakura.css`; change `min-width` / `min-height` there to resize them. Already-open apps pick the change up when restarted.
+**Window buttons.** Windows order on the right (`|OHMC`: menu chevron, minimize, maximize, close). To drop the chevron: `xfconf-query -c xfwm4 -p /general/button_layout -s "|HMC"`; for macOS order on the left: `"CHM|"`. The title-bar images come from `tools/gen_win11_buttons.py` into `config/xfwm4/buttons/`. They are fully opaque on purpose (xfwm4 draws a pixel or nothing, so soft edges would vanish): the title-bar colour is baked in, and the installer re-bakes them against the real theme. Apps with their own title bar use the SVGs in `config/gtk/titlebuttons/` (from `tools/gen_csd_buttons.py`) through the "window controls" rules in `config/gtk/sakura.css`; change `min-width` / `min-height` there to resize them. Already-open apps pick the change up when restarted.
 
 **Alt-Tab (3D switcher).** `bin/sakura-switcher` is a small Python program (GTK + libwnck + Pillow) that the Alt+Tab shortcut starts on demand; it quits by itself after 45 idle seconds. The installer rebinds Alt+Tab and Alt+Shift+Tab to it (and releases xfwm4's own binding). Tweak the stack in the `Look` class at the top of the script (`dx`, `dy`, `dz` = how the windows fan out, `yaw` = tilt, `dist` = perspective strength, `unit` = size), then `pkill -f "sakura-switcher --daemon"`; it restarts on the next Alt+Tab. Notes:
 
@@ -96,7 +96,7 @@ Icon size and zoom: `icon-size` (default 36) and `zoom-percent` (default 175) un
 - To keep xfwm4's built-in switcher instead, install with `--no-switcher` (it is still styled by the `#xfwm-tabwin` rules in `config/gtk/sakura.css`).
 - To hand Alt+Tab back by hand: `xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Alt>Tab' -r` and `xfconf-query -c xfce4-keyboard-shortcuts -p '/xfwm4/custom/<Alt>Tab' --create -t string -s cycle_windows_key`, or just run `./uninstall.sh`.
 
-**Cursors.** The installer sets `Sakura-Outline` at size 32 (change the size in *Settings → Mouse and Touchpad → Theme*). The set is drawn by `tools/gen_cursors.py`; edit a shape there and re-run it to regenerate `config/cursors/Sakura-Outline/`. It's an original design in the spirit of thin outline cursors, not a copy of any pack.
+**Cursors.** The installer sets `Sakura-Outline` at size 32 (installed to `~/.icons`, plus the X resources, GTK settings and `~/.icons/default` so every kind of program agrees; log out and back in once so already-open programs pick it up) (change the size in *Settings → Mouse and Touchpad → Theme*). The set is drawn by `tools/gen_cursors.py`; edit a shape there and re-run it to regenerate `config/cursors/Sakura-Outline/`. It's an original design in the spirit of thin outline cursors, not a copy of any pack.
 
 ![Sakura-Outline cursors](docs/cursors.png)
 
@@ -108,6 +108,9 @@ To use the real **Outlier** pack (or any Windows `.cur`/`.ani` pack) instead: do
 
 ## Troubleshooting
 
+- **First, run the diagnostic** and read the `[FAIL]` lines (or paste the output when asking for help): `bash tools/doctor.sh`
+- **The cursor didn't change:** the installer sets it for GTK apps, the window manager, the desktop and X11 apps, and restarts xfwm4, so new windows and the title bars switch immediately. **Programs that were already open keep their old cursor** (that is how X11 works), so log out and back in once, or restart those programs. `bash tools/doctor.sh` shows whether the theme, `~/.icons/default`, the X resources and GTK all agree.
+- **A window has no minimize / maximize buttons (or only a close button):** re-run `./install.sh` (it rebuilds the window theme and restarts xfwm4). xfwm4 only supports 1-bit transparency in button images, so any translucent or anti-aliased image silently disappears; the buttons shipped here are fully opaque with the title-bar colour baked in, and `doctor.sh` checks that.
 - **`apt` says a repository "does not have a Release file" / "is not signed" / "can't be done securely, and is therefore disabled by default"** (typical for abandoned PPAs such as `teejee2008`): the installer detects the offending source files and asks to disable them (renamed to `*.sakura-disabled`). Use `bash install.sh --fix-apt` to do it without asking. Undo with `sudo mv /etc/apt/sources.list.d/<file>.sakura-disabled /etc/apt/sources.list.d/<file>`. If it couldn't identify the repo, run `sudo apt-get update 2>&1 | grep -E "^(E|W):"` to see it and remove it manually; the installer continues either way.
 - **Conky shows a solid box or nothing:** make sure the compositor is on (*Settings → Window Manager Tweaks → Compositor*). If it still misbehaves, change `own_window_type = 'desktop'` to `'normal'` in both `.conf` files.
 - **Alt+Tab feels slow:** it should only use CPU for a split second per step. If it doesn't, lower the stack's cost by shrinking `unit` in the `Look` class, and check that the compositor is not set to software mode with huge shadows.
@@ -130,7 +133,7 @@ config/plank/                  Sakura + Sakura-Glass dock themes, dock defaults
 config/xfce4/                  panel layout (xfce4-panel.xml), whisker menu
 config/xfwm4/buttons/          Windows 11 style window buttons (PNG)
 bin/                           sakura-switcher (3D Alt-Tab daemon) + sakura-switcher-trigger (what the shortcut runs)
-tools/                         gen_win11_buttons.py / gen_csd_buttons.py / gen_cursors.py (regenerate the images), import-windows-cursors.sh
+tools/                         doctor.sh (diagnostic report), gen_win11_buttons.py / gen_csd_buttons.py / gen_cursors.py (regenerate the images), import-windows-cursors.sh
 config/cursors/Sakura-Outline/    the cursor theme (Xcursor files + aliases.txt)
 config/gtk/                    sakura.css (outlined sidebar, Alt-Tab, app title-bar buttons, terminal padding) + titlebuttons/ (SVG glyphs)
 config/terminal/               terminalrc (Xfce Terminal)

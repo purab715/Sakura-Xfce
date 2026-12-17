@@ -1,6 +1,16 @@
 #!/usr/bin/env python3
 """Generates thin Windows-11-style glyphs on circular hover highlights for an xfwm4 theme.
-Output: 24x28 px PNGs (close, hide, maximize, maximize-toggled, menu) x (active, inactive, prelight, pressed)."""
+Output: 24x28 px PNGs (close, hide, maximize, maximize-toggled, menu) x (active, inactive, prelight, pressed).
+
+IMPORTANT: xfwm4 only supports 1-bit transparency in button images: a pixel is either fully opaque or not
+drawn at all, so anti-aliased edges and thin 1px lines would simply vanish. The images are therefore fully
+OPAQUE, with the title bar's own background baked in (so the edges are still smooth).
+
+    gen_win11_buttons.py OUTDIR [--bg-from THEME_XFWM4_DIR]
+
+--bg-from reads the real title-bar colours from <dir>/title-3-active.png (default: WhiteSur-Light's:
+a gray top line, then white).
+"""
 import os
 import sys
 
@@ -13,6 +23,22 @@ R = 10                      # radius of the round hover highlight
 INK, GREY, WHITE = (32, 32, 32), (156, 156, 156), (255, 255, 255)
 RED, RED_DOWN = (196, 43, 28), (172, 36, 24)
 STROKE = 1.0                # crisp 1px lines, like the Windows 11 caption buttons
+
+# title bar background behind the buttons (28 rows): WhiteSur-Light = 1 gray line + 27 white rows
+DEFAULT_BG = [(147, 147, 147)] + [(255, 255, 255)] * (H - 1)
+
+
+def bg_column(theme_dir=None):
+    """The 28 title-bar colours the buttons sit on."""
+    if theme_dir:
+        f = os.path.join(theme_dir, "title-3-active.png")
+        try:
+            im = Image.open(f).convert("RGB")
+            if im.size[1] == H:
+                return [im.getpixel((im.size[0] // 2, y)) for y in range(H)]
+        except OSError:
+            pass
+    return DEFAULT_BG
 
 
 def s(v):
@@ -46,7 +72,7 @@ def glyph(d, kind, col):
         line(d, [(8.5, 12.5), (12, 16.0), (15.5, 12.5)], col)
 
 
-def render(kind, state):
+def render(kind, state, bg):
     img = Image.new("RGBA", (W * SS, H * SS), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
 
@@ -67,14 +93,27 @@ def render(kind, state):
             circle(RED_DOWN + (255,)); glyph(d, kind, WHITE)
         else:
             circle((0, 0, 0, 40)); glyph(d, kind, INK)
-    return img.resize((W, H), Image.LANCZOS)
+    glyph_layer = img.resize((W, H), Image.LANCZOS)
+    base = Image.new("RGB", (W, H))
+    for y in range(H):                                   # bake the title bar background in -> fully opaque
+        for x in range(W):
+            base.putpixel((x, y), bg[y])
+    base.paste(glyph_layer, (0, 0), glyph_layer)
+    return base
 
 
 if __name__ == "__main__":
-    out = sys.argv[1] if len(sys.argv) > 1 else "buttons"
+    args = sys.argv[1:]
+    theme = None
+    if "--bg-from" in args:
+        k = args.index("--bg-from")
+        theme = args[k + 1]
+        del args[k:k + 2]
+    out = args[0] if args else "buttons"
     os.makedirs(out, exist_ok=True)
+    bg = bg_column(theme)
     names = {"close": "close", "hide": "hide", "max": "maximize", "restore": "maximize-toggled", "menu": "menu"}
     for kind, base in names.items():
         for state in ("active", "inactive", "prelight", "pressed"):
-            render(kind, state).save(os.path.join(out, f"{base}-{state}.png"))
-    print("wrote", len(os.listdir(out)), "files to", out)
+            render(kind, state, bg).save(os.path.join(out, f"{base}-{state}.png"))
+    print("wrote", len(names) * 4, "files to", out)

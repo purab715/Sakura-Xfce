@@ -26,7 +26,12 @@ rm -f  "$HOME/.local/bin/sakura-switcher" "$HOME/.local/bin/sakura-switcher-trig
 rm -f  "$CONFIG_DIR/autostart/sakura-conky.desktop" "$CONFIG_DIR/autostart/plank.desktop"
 rm -rf "$CONFIG_DIR/conky/sakura"
 rm -rf "$HOME/.local/share/plank/themes/Sakura" "$HOME/.local/share/plank/themes/Sakura-Glass"
-rm -rf "$STATE_DIR/titlebuttons" "$HOME/.themes/Sakura-Win11" "${XDG_DATA_HOME:-$HOME/.local/share}/icons/Sakura-Outline" "$HOME/.local/share/backgrounds/sakura-xfce" "$HOME/.local/share/fonts/sakura-xfce"
+rm -rf "$STATE_DIR/titlebuttons" "$HOME/.themes/Sakura-Win11" "$HOME/.icons/Sakura-Outline" "${XDG_DATA_HOME:-$HOME/.local/share}/icons/Sakura-Outline"
+if command -v gsettings >/dev/null 2>&1; then
+  gsettings reset org.gnome.desktop.interface cursor-theme >/dev/null 2>&1 || true
+  gsettings reset org.gnome.desktop.interface cursor-size >/dev/null 2>&1 || true
+fi
+rm -rf "$HOME/.local/share/backgrounds/sakura-xfce" "$HOME/.local/share/fonts/sakura-xfce"
 rm -f  "$CONFIG_DIR/xfce4/panel/whiskermenu-1.rc"
 
 # remove only our marked blocks (never overwrite files you may have edited since)
@@ -38,6 +43,7 @@ strip_block() {  # strip_block FILE BEGIN END
 }
 strip_block "$CONFIG_DIR/gtk-3.0/gtk.css" "/* >>> sakura-xfce >>> */" "/* <<< sakura-xfce <<< */"
 strip_block "$HOME/.bashrc" "# >>> sakura-xfce >>>" "# <<< sakura-xfce <<<"
+strip_block "$HOME/.Xresources" "! >>> sakura-xfce >>>" "! <<< sakura-xfce <<<"
 dconf reset -f /net/launchpad/plank/docks/dock1/ >/dev/null 2>&1 || true
 rm -rf "$CONFIG_DIR/plank/dock1/launchers"
 
@@ -64,6 +70,7 @@ if [ -n "$BACKUP" ] && [ -d "$BACKUP" ]; then
   [ -s "$BACKUP/plank.dconf" ] && dconf load /net/launchpad/plank/ < "$BACKUP/plank.dconf" || true
   ( setsid xfce4-panel >/dev/null 2>&1 & )
   xfdesktop --reload >/dev/null 2>&1 || true
+  if command -v xfwm4 >/dev/null 2>&1; then ( setsid xfwm4 --replace >/dev/null 2>&1 & ); fi
   # the snapshot is consumed: the next install will take a fresh one
   mv "$BACKUP" "$(dirname "$BACKUP")/restored-$(date +%Y%m%d-%H%M%S)"
   rm -f "$STATE_DIR/last-backup"
